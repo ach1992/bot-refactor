@@ -446,10 +446,23 @@ function achbotBenefitPatternRowLabel(array $row,string $metric): string {
     foreach (['days','volume'] as $f) if (isset($e[$f])) $out[]=achbotPromotionBonusLabel($e[$f],$f);
     return implode(' | ',$out);
 }
+function achbotBenefitPatternCadenceLabel(array $p): string {
+    $c=$p['cadence']??null;
+    if ($c===null) return achbotMessage('payment.promotions.pattern_cadence_each');
+    $label=match($c['kind']) {
+        'once'=>achbotMessage('payment.promotions.pattern_cadence_once'),
+        'every'=>achbotMessage('payment.promotions.pattern_cadence_every_value',['count'=>number_format($c['interval'])]),
+        'milestones'=>achbotMessage('payment.promotions.pattern_cadence_milestones')
+    };
+    if (!isset($c['cycle'])) return $label.' — '.achbotMessage('payment.promotions.pattern_cycle_lifetime');
+    $cycle=$c['cycle'];
+    $anchor=(new DateTimeImmutable('@'.$cycle['anchor']))->setTimezone(new DateTimeZone('Asia/Tehran'))->format('Y-m-d H:i');
+    return $label.' — '.achbotMessage('payment.promotions.pattern_cycle_value',['anchor'=>$anchor,'seconds'=>number_format($cycle['seconds'])]);
+}
 function achbotBenefitPatternSummary(array $d): string {
     $p=$d['config']['benefit_pattern']??null;
     if ($p===null) return achbotMessage('payment.promotions.pattern_simple');
-    return achbotBenefitPatternMetricLabel($p['metric']).' — '.achbotMessage('payment.promotions.pattern_count',['count'=>count($p['tiers'])]);
+    return achbotBenefitPatternMetricLabel($p['metric']).' — '.achbotMessage('payment.promotions.pattern_count',['count'=>count($p['tiers'])]).' — '.achbotBenefitPatternCadenceLabel($p);
 }
 function achbotBenefitPatternLines(array $p): array {
     $lines=[achbotBenefitPatternMetricLabel($p['metric']),achbotMessage('payment.promotions.pattern_semantics')];
@@ -457,7 +470,9 @@ function achbotBenefitPatternLines(array $p): array {
         require_once __DIR__.'/PromotionGuidedEditor.php';
         $lines[]=achbotRichBenefitHistoryLabel($p['history']);
         $lines[]=achbotMessage('payment.promotions.pattern_history_help');
+        $lines[]=achbotMessage(!empty($p['candidate'])?'payment.promotions.pattern_candidate_on':'payment.promotions.pattern_candidate_off');
     }
+    $lines[]=achbotBenefitPatternCadenceLabel($p);
     foreach ($p['tiers'] as $row) $lines[]=achbotBenefitPatternRowLabel($row,$p['metric']);
     $lines[]=achbotMessage('payment.promotions.cap').': '.(isset($p['maximum'])?achbotBenefitPatternThresholdLabel($p['maximum'],$p['metric']):achbotMessage('payment.promotions.pattern_final'));
     return $lines;

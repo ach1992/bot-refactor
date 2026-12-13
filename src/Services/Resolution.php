@@ -166,6 +166,7 @@ function achbotServiceResolve(mysqli $db,int $id,int $actor,int $primary,string 
         if ($decision==='refunded' && $plan['retained']===0 && $amount===(int)$op['price_toman'] &&
             ($checked['discount_restore_safe']??false)===true)
             achbotDiscountTransitionLocked($db,$resolved,$original,'restored','full_unfulfilled_refund');
+        achbotDiscountServiceAwardsFinalizeLocked($db,$resolved,$original,false);
         achbotServiceStageResolutionReportsLocked($db,$resolved,$original,$primary);
         if (!$db->commit()) throw new RuntimeException('service_resolution_commit');
         return ['status'=>$decision,'refund'=>$amount,'retained'=>$plan['retained'],'cancelled'=>$cancelled];

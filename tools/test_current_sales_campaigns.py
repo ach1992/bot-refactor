@@ -525,6 +525,28 @@ def verify_campaigns():
         assert json.loads(sql(f"SELECT rule_config FROM discounts WHERE id={rid}"))['benefit_pattern']==expected
         cases.append('campaign_native_verified_history_basis_tier_editor')
 
+        r=run(callback=f'promoEdit_campaign_{rid}')
+        r=tap(r,'section_benefits','field_pattern','pattern_candidate','pattern_every')
+        r=run(text='۳')
+        expected['candidate']=True
+        expected['cadence']=dict(kind='every',interval=3)
+        assert state()['draft']['config']['benefit_pattern']==expected,r
+        prompt=tap(r,'pattern_cycle');r=run(text='2026-12-01 09:00 | 0d')
+        assert state()['draft']['config']['benefit_pattern']==expected,r
+        r=run(text='2026-12-01 09:00 | 30d')
+        cycle=state()['draft']['config']['benefit_pattern']['cadence']['cycle']
+        assert cycle['seconds']==30*86400 and cycle['anchor']>0,cycle
+        expected['cadence']['cycle']=cycle
+        r=tap(r,'pattern_milestones')
+        expected['cadence']=dict(kind='milestones',cycle=cycle)
+        assert state()['draft']['config']['benefit_pattern']==expected,r
+        r=tap(r,'return','home','preview')
+        assert 'confirm' in actions(r),r
+        assert message('payment.promotions.pattern_candidate_on') in rich(r),rich(r)
+        r=tap(r,'confirm')
+        assert json.loads(sql(f"SELECT rule_config FROM discounts WHERE id={rid}"))['benefit_pattern']==expected
+        cases.append('campaign_native_candidate_cadence_cycle_editor')
+
     return cases
 
 if __name__=='__main__':

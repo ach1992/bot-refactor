@@ -7,12 +7,15 @@ require_once __DIR__.'/PromotionRules.php';
  * mutually exclusive advertised alternatives. Only the selected original
  * becomes a command/receipt; unchosen offers own no capacity. */
 function achbotServicePaymentDependent(?array $fact): bool {
-    $tree=$fact['terms']['config']['transaction_conditions']??null;
-    return $tree!==null&&achbotCommercialConditionNeedsPayment($tree);
+    return achbotPromotionConfigNeedsPayment($fact['terms']['config']??[]);
 }
 function achbotServicePaymentOfferUsable(array $offer,int $base,array $payment): bool {
-    return achbotServicePaymentOfferPrice($offer,$base)>0||$payment['method']==='wallet'||
-        (!achbotServicePaymentDependent($offer['campaign'])&&!achbotServicePaymentDependent($offer['coupon']));
+    $price=achbotServicePaymentOfferPrice($offer,$base);
+    if ($price===0&&$payment['method']!=='wallet'&&
+        (achbotServicePaymentDependent($offer['campaign'])||achbotServicePaymentDependent($offer['coupon']))) return false;
+    foreach ($offer as $fact) if ($fact!==null&&
+        achbotBenefitCandidatePaymentFact($fact['terms']['config']??[],['price'=>$price,'_payment'=>$payment],$fact['terms']['mode'])!==true) return false;
+    return true;
 }
 function achbotServicePaymentOfferFields(?array $campaign,?array $coupon=null): array {
     return ['campaign'=>$campaign,'coupon'=>$coupon];
@@ -48,8 +51,7 @@ function achbotServicePaymentCampaignFieldsLocked(mysqli $db,int $uid,array $q,a
     foreach ($rules as $rule) {
         if (!$remaining) break;
         $terms=achbotPromotionTerms($rule,$now);
-        $tree=$terms['config']['transaction_conditions']??null;
-        $dependent=$tree!==null&&achbotCommercialConditionNeedsPayment($tree);
+        $dependent=achbotPromotionConfigNeedsPayment($terms['config']??[]);
         $common=$dependent?null:achbotPromotionEvaluateLocked($db,$rule,$uid,$q,$plan,$now);
         foreach ($remaining as $key=>$payment) {
             $fact=$dependent?achbotPromotionEvaluateLocked($db,$rule,$uid,array_replace($q,['_payment'=>$payment]),$plan,$now):$common;

@@ -106,9 +106,12 @@ use the normal activation owner.
   period, scope, verified funding and applicable reset options. Service
   tiers can use the same subscription or the verified top-up/continuous
   consent anchor; customer-wide history is also available for recharge.
-  A numerical history basis has no separate Boolean comparison. The
-  proposed or merely held action is excluded; unknown evidence is not
-  zero or a guessed lower bound. Add/edit/delete threshold rows, and
+  A numerical history basis has no separate Boolean comparison. By default
+  only retained verified events count. An optional candidate projects the
+  qualifying proposed action (service count, quantity or streak; recharge
+  count, principal sum or streak), without recording it as completed history.
+  Other pending operations never contribute; unknown evidence is not zero
+  or a guessed lower bound. Add/edit/delete threshold rows, and
   optionally set a highest eligible metric value. Thresholds are inclusive, strictly ascending and unique.
   Select exactly the highest reached row, never accumulate earlier rows.
   Below the first threshold or above an authored ceiling, this rule offers
@@ -124,10 +127,21 @@ use the normal activation owner.
   original quote and recharge claim pin the chosen tier, exact metric
   value and effects; admission revalidates the selected offer. Issued
   terms and verified credits are not repriced or repeated after edits.
-  A historical tier uses the retained exact measure at quote/admission;
-  issued terms retain the original selected value. Candidate-inclusive
-  cadence, uniquely earned milestones and post-success service rewards
-  are separate remaining work and are not enabled by retained tiers.
+  A historical tier uses the exact retained or candidate-inclusive value at
+  quote/admission; issued terms retain the original selected value.
+  Optional cadence selects one award, every N qualifying occurrences, or
+  exact authored milestones. Every N and exact milestones require a
+  candidate-inclusive history. An optional explicitly anchored fixed-length
+  cycle intersects the selected history period; without it the identity is
+  lifetime. Rolling history, edits to tier effects and pause/resume do not
+  reset a reserved or earned identity. Admission reserves the stable rule,
+  beneficiary, selected subject scope, cycle and milestone; completion earns
+  it, while terminal unearned cancellation releases it. Ordinary rule
+  capacity still follows the existing funding/restoration contract.
+  Recharge earns the identity on verified original principal even if
+  credit recovery remains pending. Post-success service Wallet cashback,
+  additional quota/partial-delivery policies and cashback-specific
+  progress/presets are separate remaining work.
 - Routes: `standard`, `custom`, `renew`, `volume`, `day`, `auto_renew`
   (campaign only); toggle each route or select all explicitly. Standard covers
   ordinary and representative single/bulk buys. A paid add-on may grant

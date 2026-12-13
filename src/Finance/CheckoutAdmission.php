@@ -353,7 +353,7 @@ function achbotCheckoutHistoricalContext(array $pay): bool {
                 $f=achbotWalletTopupDraftFact($pay);
                 if ($f===null || !is_int($f['rule_id']??null) || $f['rule_id']<=0 ||
                     achbotWalletPromotionFact(['wallet_facts'=>json_encode($f,JSON_THROW_ON_ERROR),
-                        'discount_id'=>$f['rule_id'],'wallet_pay_id'=>$pay['id']])!==$f) return false;
+                        'discount_id'=>$f['rule_id'],'wallet_pay_id'=>$pay['id'],'userid'=>$pay['user_id']])!==$f) return false;
                 $keys[]='wallet_bonus';
             }
             if (array_key_exists('wallet_bonus_choices',$c)) {
@@ -433,6 +433,8 @@ function achbotCheckoutHistoricalContext(array $pay): bool {
                     return false;
                 $stage=array_replace($base,['price'=>$amount]);
                 $selected=achbotBenefitPatternOriginalSelection($terms,$stage,$f['pattern']??null);
+                achbotBenefitAwardKey($f,(int)$pay['user_id']);
+                if (achbotBenefitCandidatePaymentFact($terms['config']??[],['price'=>$price,'_payment'=>$payment],$terms['mode']??'coupon')!==true) return false;
                 $benefit=achbotPromotionBenefits($stage,
                     achbotPromotionEffects($terms,$terms['config']??[],$selected),achbotUnitDurationLimit(0),achbotQuoteVolumeLimit($base));
                 if ($benefit['saving']!==$f['saving'] ||

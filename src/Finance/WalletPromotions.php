@@ -30,39 +30,57 @@ function achbotWalletPromotionAmount(array $terms,int $principal,?int $historyVa
 /** Current amount, audience and allowance are evaluated once for a rule.
  * Choice-specific predicates reuse this base fact for every possible
  * payment choice without repeated history scans or holds. */
-function achbotWalletPromotionBaseFactLocked(mysqli $db,array $rule,int $uid,int $principal,int $now,?string &$reason=null): ?array {
+function achbotWalletPromotionBaseFactLocked(mysqli $db,array $rule,int $uid,int $principal,int $now,?string &$reason=null,?array $payment=null,?array &$historyMemo=null): ?array {
     $reason='discount_not_found';
     $terms=achbotPromotionTerms($rule,$now);
     if (!$terms || !in_array($terms['mode']??null,['gift','topup'],true) ||
         !achbotPromotionRuleActive($rule,$terms,$now)) return null;
-    $basis=achbotBenefitPatternHistory($terms['config']);
-    $historyValue=$basis===null?null:achbotBenefitHistoryValue($db,$basis,$terms['mode'],$uid,$now,true);
+    $config=$terms['config'];$pattern=$config['benefit_pattern']??[];
+    if (achbotBenefitPatternCycle($pattern,$now)===null) return null;
+    $basis=achbotBenefitPatternHistoryAt($config,$now);
+    if (achbotBenefitPatternHistory($config)!==null&&$basis===null) return null;
+    $historyValue=null;$candidate=['price'=>$principal,'_payment'=>$payment];
+    if ($basis!==null) {
+        if (achbotBenefitCandidateQualifies($pattern,$basis,$candidate,$terms['mode'],$now,null)!==true) return null;
+        if ($historyMemo!==null&&array_key_exists('prior',$historyMemo)) $prior=$historyMemo['prior'];
+        else {
+            $prior=achbotBenefitHistoryValue($db,$basis,$terms['mode'],$uid,$now,true);
+            if ($historyMemo!==null) $historyMemo['prior']=$prior;
+        }
+        $historyValue=achbotBenefitProjectedValue($pattern,$basis,$prior,$candidate);
+    }
     $bonus=achbotWalletPromotionAmount($terms,$principal,$historyValue);
     if ($bonus<=0) return null;
     $segments=achbotPromotionAudienceLocked($db,$rule,$terms['config'],$uid,$now,$attribution,true);
     if ($segments===null) {$reason='discount_not_for_user';return null;}
     if (($capacity=achbotDiscountCapacityLocked($db,$rule,$uid))!==null) {$reason=$capacity;return null;}
     $reason=null;
-    return ['version'=>1,'rule_id'=>(int)$rule['id'],'revision'=>achbotPromotionRuleRevision($rule),
+    $fact=['version'=>1,'rule_id'=>(int)$rule['id'],'revision'=>achbotPromotionRuleRevision($rule),
         'mode'=>$terms['mode'],'principal'=>$principal,'bonus'=>$bonus,'terms'=>$terms,'segments'=>$segments,'audience'=>$attribution]+
-        (isset($terms['config']['benefit_pattern'])?['pattern'=>achbotBenefitPatternResolve($terms,['price'=>$principal],$historyValue)]:[]);
+        (isset($config['benefit_pattern'])?['pattern'=>achbotBenefitPatternResolve($terms,['price'=>$principal],$historyValue)]:[]);
+    if (isset($pattern['cadence'])) {
+        $award=achbotBenefitAwardDescriptor($pattern,$fact['pattern'],$now);
+        if ($award===null) return null;
+        $fact['award']=$award;
+        if (!achbotBenefitAwardAvailable($db,$fact,$uid,true)) {$reason='discount_user_limit';return null;}
+    }
+    return $fact;
 }
 
 function achbotWalletPromotionQualified(array $fact,?array $payment): ?array {
     $config=$fact['terms']['config']??[];
     if (achbotCommercialConditionsFact($config,['price'=>$fact['principal'],'_payment'=>$payment])!==true)
         return null;
-    if (isset($config['transaction_conditions']) &&
-        achbotCommercialConditionNeedsPayment($config['transaction_conditions'])) {
+    if (achbotPromotionConfigNeedsPayment($config)) {
         // Only a real selected registered choice can become a method-bound
         // promise. Incomplete hosted network facts remain UNKNOWN.
-        if ($payment===null) return null;
+        if ($payment===null||achbotBenefitCandidatePaymentFact($config,['price'=>$fact['principal'],'_payment'=>$payment],$fact['mode'])!==true) return null;
         $fact['payment']=$payment;
     }
     return $fact;
 }
 function achbotWalletPromotionEvaluateLocked(mysqli $db,array $rule,int $uid,int $principal,int $now,?string &$reason=null,?array $payment=null): ?array {
-    $base=achbotWalletPromotionBaseFactLocked($db,$rule,$uid,$principal,$now,$reason);
+    $base=achbotWalletPromotionBaseFactLocked($db,$rule,$uid,$principal,$now,$reason,$payment);
     if ($base===null) return null;
     $fact=achbotWalletPromotionQualified($base,$payment);
     if ($fact===null) $reason='discount_not_for_user';
@@ -101,11 +119,16 @@ function achbotWalletTopupQuoteFieldsLocked(mysqli $db,int $uid,int $principal,i
     $remaining=$choices;
     foreach (achbotWalletPromotionCandidatesLocked($db,$principal,$now) as $rule) {
         if (!$remaining) break;
-        try {$base=achbotWalletPromotionBaseFactLocked($db,$rule,$uid,$principal,$now);}
+        $terms=achbotPromotionTerms($rule,$now);
+        if ($terms===null) continue;
+        $dependent=achbotBenefitCandidateNeedsPayment($terms['config']);$memo=[];$reason=null;
+        try {$base=$dependent?null:achbotWalletPromotionBaseFactLocked($db,$rule,$uid,$principal,$now);}
         catch (DomainException $e) {if ($e->getMessage()!=='wallet_promotion_amount_out_of_range') throw $e;continue;}
-        if ($base===null) continue;
+        if (!$dependent&&$base===null) continue;
         foreach ($remaining as $key=>$payment) {
-            $fact=achbotWalletPromotionQualified($base,$payment);
+            try {$candidate=$dependent?achbotWalletPromotionBaseFactLocked($db,$rule,$uid,$principal,$now,$reason,$payment,$memo):$base;}
+            catch (DomainException $e) {if ($e->getMessage()!=='wallet_promotion_amount_out_of_range') throw $e;continue;}
+            $fact=$candidate===null?null:achbotWalletPromotionQualified($candidate,$payment);
             if ($fact!==null) {$offers[$key]=$fact;unset($remaining[$key]);}
         }
     }
@@ -134,26 +157,36 @@ function achbotWalletPromotionValidateFact(array $fact,int $ruleId,string $mode)
         (!is_string($payment['network'])&&$payment['network']!==null)||
         achbotSelectedPaymentMethodFacts($payment['method'],$payment['network'])!==$payment))
         throw new RuntimeException('wallet_promotion_payment_fact_conflict');
-    $condition=$fact['terms']['config']['transaction_conditions']??null;
-    if ($condition!==null) {
-        achbotCommercialConditionValidate($condition,'topup');
-        if (achbotCommercialConditionNeedsPayment($condition)!==($payment!==null) ||
-            achbotCommercialConditionFact($condition,['price'=>$fact['principal'],'_payment'=>$payment])!==true)
-            throw new RuntimeException('wallet_promotion_payment_fact_conflict');
-    } elseif ($payment!==null) throw new RuntimeException('wallet_promotion_payment_fact_conflict');
+    $config=$fact['terms']['config'];
+    $condition=$config['transaction_conditions']??null;
+    if ($condition!==null) achbotCommercialConditionValidate($condition,'topup');
+    if (achbotPromotionConfigNeedsPayment($config)!==($payment!==null) ||
+        ($condition!==null&&achbotCommercialConditionFact($condition,['price'=>$fact['principal'],'_payment'=>$payment])!==true) ||
+        achbotBenefitCandidatePaymentFact($config,['price'=>$fact['principal'],'_payment'=>$payment],$mode)!==true)
+        throw new RuntimeException('wallet_promotion_payment_fact_conflict');
 }
 function achbotWalletPromotionFact(array $row): array {
     $fact=json_decode((string)$row['wallet_facts'],true,512,JSON_THROW_ON_ERROR);
     if (!is_array($fact)) throw new RuntimeException('wallet_promotion_fact_conflict');
     achbotWalletPromotionValidateFact($fact,(int)$row['discount_id'],$row['wallet_pay_id']===null?'gift':'topup');
+    if (isset($row['userid'])) {
+        if (array_key_exists('award_key',$row)) achbotDiscountVerifyAward($fact,(int)$row['userid'],$row,match($row['state']) {
+            'held'=>['reserved','earned'],'consumed'=>['earned'],'released'=>['released'],
+            default=>throw new RuntimeException('wallet_promotion_state_conflict')
+        });
+        else achbotBenefitAwardKey($fact,(int)$row['userid']);
+    }
     return $fact;
 }
 function achbotWalletPromotionHoldLocked(mysqli $db,int $uid,int $ownerRow,array $fact,?int $payId,?int $messageId): array {
     if (($payId===null)===($messageId===null) || ($payId===null)!==($fact['mode']==='gift') ||
         $uid<=0 || $ownerRow<=0 || ($payId!==null && $payId<=0) || ($messageId!==null && $messageId<=0))
         throw new LogicException('wallet_promotion_source_invalid');
-    $q=achbotProviderStatement($db,"INSERT INTO discount_redemptions(discount_id,userid,state,held_at,wallet_pay_id,gift_message_id,wallet_owner_row_id,wallet_facts)
-        VALUES (?,?,'held',NOW(6),?,?,?,?)",'iiiiis',[$fact['rule_id'],$uid,$payId,$messageId,$ownerRow,json_encode($fact,JSON_THROW_ON_ERROR)]);
+    $key=achbotBenefitAwardKey($fact,$uid);
+    if ($key!==null&&!achbotBenefitAwardAvailable($db,$fact,$uid,true))
+        throw new DomainException('discount_wallet_topup_quote_changed');
+    $q=achbotProviderStatement($db,"INSERT INTO discount_redemptions(discount_id,userid,state,held_at,wallet_pay_id,gift_message_id,wallet_owner_row_id,wallet_facts,award_key,award_state)
+        VALUES (?,?,'held',NOW(6),?,?,?,?,?,?)",'iiiiisss',[$fact['rule_id'],$uid,$payId,$messageId,$ownerRow,json_encode($fact,JSON_THROW_ON_ERROR),$key,$key===null?null:'reserved']);
     $id=(int)$q->insert_id;$n=$q->affected_rows;$q->close();
     if ($id<=0 || $n!==1) throw new RuntimeException('wallet_promotion_hold_write');
     return achbotProviderRow($db,'SELECT * FROM discount_redemptions WHERE id=? FOR UPDATE','i',[$id]);
@@ -189,6 +222,9 @@ function achbotWalletPromotionCreditLocked(mysqli $db,array $rule,array $row,arr
         return ['status'=>'credited','bonus'=>$bonus,'entry'=>$entry];
     }
     if ($row['state']!=='held' || $row['wallet_entry_id']!==null) throw new RuntimeException('wallet_promotion_state_conflict');
+    // The top-up caller already proved its original principal. Earned
+    // identity remains claimed even when the separate credit must recover.
+    achbotDiscountAwardStateLocked($db,$row,$fact,$uid,'earned');
     // Read after principal/other movement in this same transaction.
     $owner=achbotWalletLockOwnerLocked($db,$uid);
     if ($bonus>2147483647-$owner['wallet']) {
@@ -287,8 +323,8 @@ function achbotWalletTopupReleaseLocked(mysqli $db,array $pay,string $reason): v
     [, $row,$fact]=$claim;
     if ($fact!==achbotWalletTopupDraftFact($pay)) throw new RuntimeException('wallet_promotion_original_quote_conflict');
     if ($row['state']==='released') return;
-    if ($row['state']!=='held' || $row['wallet_entry_id']!==null) throw new RuntimeException('wallet_promotion_release_conflict');
-    $q=achbotProviderStatement($db,"UPDATE discount_redemptions SET state='released',released_at=NOW(6),terminal_reason=?
+    if ($row['state']!=='held' || $row['wallet_entry_id']!==null || $row['award_state']==='earned') throw new RuntimeException('wallet_promotion_release_conflict');
+    $q=achbotProviderStatement($db,"UPDATE discount_redemptions SET state='released',released_at=NOW(6),terminal_reason=?,award_state=IF(award_key IS NULL,NULL,'released')
         WHERE id=? AND state='held'",'si',[$reason,(int)$row['id']]);
     $n=$q->affected_rows;$q->close();
     if ($n!==1) throw new RuntimeException('wallet_promotion_release_write');
@@ -334,6 +370,7 @@ function achbotWalletTopupDraftOffers(array $pay): ?array {
             (isset($fact['payment'])&&$fact['payment']!==$choices[$key]))
             throw new RuntimeException('wallet_promotion_draft_choices_invalid');
         achbotWalletTopupValidateDraftOffer($fact,(int)$pay['price']);
+        achbotBenefitAwardKey($fact,(int)$pay['user_id']);
     }
     return $offers;
 }
@@ -345,6 +382,7 @@ function achbotWalletTopupDraftFact(array $pay): ?array {
     $fact=$context['wallet_bonus'];
     if (!is_array($fact)) throw new RuntimeException('wallet_promotion_draft_fact_invalid');
     achbotWalletTopupValidateDraftOffer($fact,(int)$pay['price']);
+    achbotBenefitAwardKey($fact,(int)$pay['user_id']);
     return $fact;
 }
 /** The actual original pinned receipt must be the advertised choice.

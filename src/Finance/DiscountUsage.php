@@ -12,12 +12,13 @@ function achbotDiscountStorageReady(mysqli $db): bool {
         $tables=[
             'discounts'=>['id,hash_id,type,amount,expire_date,expire_count,used_by,can_use,audience_type,audience_user_id,target_type,target_id,min_price,max_discount,is_active,archived_at,admin_state_token,rule_mode,title,rule_config,starts_at,ends_at,priority,enabled_at,ended_at',
                 ['PRIMARY'=>[true,['id']],'idx_discount_code'=>[false,['hash_id']],'idx_discount_mode_active'=>[false,['rule_mode','is_active','archived_at','id']]]],
-            'discount_redemptions'=>['discount_id,service_operation_id,userid,state,held_at,consumed_at,released_at,restored_at,terminal_reason,id,wallet_pay_id,gift_message_id,wallet_owner_row_id,wallet_facts,wallet_entry_id',
+            'discount_redemptions'=>['discount_id,service_operation_id,userid,state,held_at,consumed_at,released_at,restored_at,terminal_reason,id,wallet_pay_id,gift_message_id,wallet_owner_row_id,wallet_facts,wallet_entry_id,award_key,award_state,award_active_key',
                 ['PRIMARY'=>[true,['id']],
                  'uq_discount_service'=>[true,['discount_id','service_operation_id']],
                  'uq_discount_wallet_pay'=>[true,['wallet_pay_id']],
                  'uq_discount_gift_message'=>[true,['wallet_owner_row_id','gift_message_id']],
                  'uq_discount_wallet_entry'=>[true,['wallet_entry_id']],
+                 'uq_discount_award_active'=>[true,['award_active_key']],
                  'idx_discount_operation'=>[false,['service_operation_id','discount_id']],
                  'idx_discount_quota'=>[false,['discount_id','state','userid']],
                  'idx_discount_user_quota'=>[false,['discount_id','userid','state']]]],
@@ -59,6 +60,7 @@ function achbotDiscountStorageReady(mysqli $db): bool {
             'discount_redemptions'=>[
                 'ck_discount_redemption_state'=>'CHECK\s*\(',
                 'ck_discount_redemption_source'=>'CHECK\s*\(',
+                'ck_discount_award'=>'CHECK\s*\(',
                 'fk_discount_redemption_wallet_pay'=>'FOREIGN KEY\s*\(`wallet_pay_id`\) REFERENCES `pays`\s*\(`id`\)',
                 'fk_discount_redemption_wallet_entry'=>'FOREIGN KEY\s*\(`wallet_entry_id`\) REFERENCES `wallet_entries`\s*\(`id`\)',
                 'fk_discount_redemption_rule'=>'FOREIGN KEY\s*\(`discount_id`\) REFERENCES `discounts`\s*\(`id`\)',
@@ -275,9 +277,13 @@ function achbotDiscountQuoteFacts(array $quote): array {
 /** Admission owns the service command and prevalidated locked terms. */
 function achbotDiscountHoldLocked(mysqli $db,int $operation,int $uid,array $facts): void {
     foreach ($facts as $f) {
+        require_once __DIR__.'/BenefitPatterns.php';
+        $key=achbotBenefitAwardKey($f,$uid);
+        if ($key!==null&&!achbotBenefitAwardAvailable($db,$f,$uid,true))
+            throw new DomainException('discount_quote_changed');
         $q=achbotProviderStatement($db,"INSERT INTO discount_redemptions
-            (discount_id,service_operation_id,userid,state,held_at) VALUES (?,?,?,'held',NOW(6))",
-            'iii',[$f['id'],$operation,$uid]);
+            (discount_id,service_operation_id,userid,state,held_at,award_key,award_state) VALUES (?,?,?,'held',NOW(6),?,?)",
+            'iiiss',[$f['id'],$operation,$uid,$key,$key===null?null:'reserved']);
         $n=$q->affected_rows;$q->close();
         if ($n!==1) throw new RuntimeException('discount_hold_write');
     }
@@ -289,15 +295,58 @@ function achbotDiscountVerifyStateLocked(mysqli $db,array $op,array $quote,strin
     foreach (achbotDiscountQuoteFacts($quote) as $f) {
         if (!achbotProviderRow($db,'SELECT id FROM discounts WHERE id=? FOR UPDATE','i',[$f['id']]))
             throw new RuntimeException('discount_original_rule_missing');
-        $row=achbotProviderRow($db,'SELECT userid,state FROM discount_redemptions
+        $row=achbotProviderRow($db,'SELECT userid,state,award_key,award_state,award_active_key FROM discount_redemptions
             WHERE discount_id=? AND service_operation_id=? FOR UPDATE','ii',[$f['id'],(int)$op['id']]);
         if (!$row || (int)$row['userid']!==(int)$op['userid'] || !in_array($row['state'],(array)$state,true))
             throw new RuntimeException('discount_original_state_conflict');
+        $awardStates=match($row['state']) {
+            'held'=>['reserved'],
+            'consumed'=>(($op['stage']??null)==='completed'&&($op['resolution_kind']??null)===null?['earned']:
+                (($op['resolution_kind']??null)!==null?['released']:['reserved'])),
+            'released','restored'=>['released']
+        };
+        achbotDiscountVerifyAward($f,(int)$op['userid'],$row,$awardStates);
         $states[$f['id']]=$row['state'];
     }
     return $states;
 }
 
+/** Verify the independent milestone lifetime without changing the original
+ * accounting state. Released rows retain their original key for evidence. */
+function achbotDiscountVerifyAward(array $fact,int $uid,array $row,array $states): ?string {
+    require_once __DIR__.'/BenefitPatterns.php';
+    $key=achbotBenefitAwardKey($fact,$uid);
+    $state=$row['award_state']??null;
+    if (($row['award_key']??null)!==$key ||
+        ($key===null?$state!==null:!in_array($state,$states,true)) ||
+        ($row['award_active_key']??null)!==($state==='released'?null:$key))
+        throw new RuntimeException('discount_award_original_conflict');
+    return $key;
+}
+function achbotDiscountAwardStateLocked(mysqli $db,array $row,array $fact,int $uid,string $to): void {
+    if (!in_array($to,['earned','released'],true)) throw new LogicException('discount_award_state');
+    $key=achbotDiscountVerifyAward($fact,$uid,$row,['reserved',$to]);
+    if ($key===null||$row['award_state']===$to) return;
+    $s=achbotProviderStatement($db,"UPDATE discount_redemptions SET award_state=? WHERE id=? AND award_state='reserved' AND award_key=?",
+        'sis',[$to,(int)$row['id'],$key]);
+    $n=$s->affected_rows;$s->close();
+    if ($n!==1) throw new RuntimeException('discount_award_transition');
+}
+/** Service funding is not a successful event. Both normal completion
+ * branches and explicit terminal resolution share this lifetime writer. */
+function achbotDiscountServiceAwardsFinalizeLocked(mysqli $db,array $op,array $quote,bool $earned): void {
+    foreach (achbotDiscountQuoteFacts($quote) as $f) {
+        require_once __DIR__.'/BenefitPatterns.php';
+        if (achbotBenefitAwardKey($f,(int)$op['userid'])===null) continue;
+        $rule=achbotProviderRow($db,'SELECT id FROM discounts WHERE id=? FOR UPDATE','i',[$f['id']]);
+        $row=achbotProviderRow($db,'SELECT * FROM discount_redemptions WHERE discount_id=? AND service_operation_id=? FOR UPDATE',
+            'ii',[$f['id'],(int)$op['id']]);
+        if (!$rule||!$row||(int)$row['userid']!==(int)$op['userid']||
+            ($earned?$row['state']!=='consumed':!in_array($row['state'],['consumed','restored'],true)))
+            throw new RuntimeException('discount_award_original_conflict');
+        achbotDiscountAwardStateLocked($db,$row,$f,(int)$op['userid'],$earned?'earned':'released');
+    }
+}
 /** The rule lock owns allowance for every source (service or Wallet). */
 function achbotDiscountMoveCapacityLocked(mysqli $db,array $rule,string $to): void {
     $id=(int)$rule['id'];
@@ -323,14 +372,18 @@ function achbotDiscountTransitionLocked(mysqli $db,array $op,array $quote,string
             $row=achbotProviderRow($db,'SELECT * FROM discount_redemptions WHERE discount_id=? AND service_operation_id=? FOR UPDATE',
                 'ii',[$id,$operation]);
             if (!$rule || !$row || (int)$row['userid']!==$uid) throw new RuntimeException('discount_original_hold_missing');
+            achbotDiscountVerifyAward($f,$uid,$row,$row['state']==='held'?['reserved']:
+                ($row['state']==='consumed'?['reserved','earned','released']:['released']));
             if ($row['state']===$to) continue;
+            if ($to!=='consumed'&&$row['award_state']==='earned')
+                throw new RuntimeException('discount_award_already_earned');
             $from=$to==='restored'?'consumed':'held';
             if ($row['state']!==$from) throw new RuntimeException('discount_transition_conflict');
             achbotDiscountMoveCapacityLocked($db,$rule,$to);
             $sql=match($to) {
                 'consumed'=>"state='consumed',consumed_at=NOW(6)",
-                'released'=>"state='released',released_at=NOW(6),terminal_reason=?",
-                'restored'=>"state='restored',restored_at=NOW(6),terminal_reason=?",
+                'released'=>"state='released',released_at=NOW(6),terminal_reason=?,award_state=IF(award_key IS NULL,NULL,'released')",
+                'restored'=>"state='restored',restored_at=NOW(6),terminal_reason=?,award_state=IF(award_key IS NULL,NULL,'released')",
                 default=>throw new LogicException('discount_transition_invalid')
             };
             $params=$to==='consumed'?[$id,$operation,$from]:[$reason,$id,$operation,$from];

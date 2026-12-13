@@ -104,7 +104,7 @@ function achbotDiscountCouponTerms(array $rule,?array $campaign,int $now,?string
 function achbotDiscountApplyLocked(mysqli $db,array $pay,array $view,array $discount,int $actor): array {
     $terms=achbotPromotionTerms($discount,time());
     if (achbotServicePaymentDraftOffers($pay)!==null ||
-        (isset($terms['config']['transaction_conditions'])&&achbotCommercialConditionNeedsPayment($terms['config']['transaction_conditions'])))
+        achbotPromotionConfigNeedsPayment($terms['config']??[]))
         return achbotDiscountApplyPaymentChoicesLocked($db,$pay,$view,$discount,$actor);
     $price=achbotPromotionCouponBase($view['context'],(int)$pay['price']);
     $result=['success'=>false,'price'=>(int)$pay['price'],'view'=>$view];
@@ -151,7 +151,7 @@ function achbotDiscountApplyPaymentChoicesLocked(mysqli $db,array $pay,array $vi
         if ($terms===null) {$reason=$why;continue;}
         $price=$base-($campaign['saving']??0);
         $candidate=array_replace($q,['price'=>$price,'_payment'=>$payment]);
-        $dependent=isset($terms['config']['transaction_conditions'])&&achbotCommercialConditionNeedsPayment($terms['config']['transaction_conditions']);
+        $dependent=achbotPromotionConfigNeedsPayment($terms['config']??[]);
         $memoKey=(string)$price.($dependent?':'.$key:'');
         if (!array_key_exists($memoKey,$memo)) {
             $fact=achbotPromotionEvaluateLocked($db,$discount,$actor,$candidate,$view['plan'],$now,false,$why);

@@ -1037,6 +1037,46 @@ case 'credited_activity_fixture':
         sql(f"UPDATE discounts SET is_active=0 WHERE id={rid}")
         cases.append('historical topup tier original verified principal only and frozen replay')
 
+        # Explicit one-per-lifetime rule: the original verified principal
+        # earns its key only after credit; expiry releases it for a retry.
+        uid=29402
+        sql(f"INSERT INTO users(userid,name,username,wallet,date,isAdmin,first_start) VALUES ({uid},'Milestone fixture','milestone_fixture',1000000,'1700000000',0,'sent')")
+        rid=rule('topup','topup:milestone',0,quota=-1,limit=-1,priority=40001)
+        cfg=dict(benefit_pattern=dict(kind='tiers',metric='history',candidate=True,cadence=dict(kind='once'),
+            history=dict(kind='activity',metrics=['credited_topup'],measure='count'),
+            tiers=[dict(threshold=1,effects=dict(money=dict(type='amount',amount=9000)))]))
+        sql(f"UPDATE discounts SET rule_config='{json.dumps(cfg)}' WHERE id={rid}")
+        pid,h,r=draft(uid)
+        assert '109,000' in body(r),r
+        assert run('discount_issue_fixture',pay=pid,hash=h,mode='topup',actor=uid)['events'][0]==['issue','issued']
+        key=sql(f"SELECT award_key FROM discount_redemptions WHERE wallet_pay_id={pid}")
+        assert len(key)==64 and sql(f"SELECT CONCAT(state,':',award_state,':',award_active_key) FROM discount_redemptions WHERE wallet_pay_id={pid}")=='held:reserved:'+key
+        pid2,h2,r=draft(uid)
+        assert '109,000' not in body(r),r
+        assert sql(f"SELECT COUNT(*) FROM discount_redemptions WHERE discount_id={rid}")=='1'
+        deadline=int(sql(f'SELECT invoice_expires_at FROM payment_attempts WHERE pay_row_id={pid}'))
+        assert run('discount_expire_fixture',pay=pid,clock=deadline+100,actor=uid)['events'][0]==['expire',True]
+        assert sql(f"SELECT CONCAT(state,':',award_state,':',award_active_key IS NULL) FROM discount_redemptions WHERE wallet_pay_id={pid}")=='released:released:1'
+        pid3,h3,r=draft(uid)
+        assert '109,000' in body(r),r
+        assert run('discount_issue_fixture',pay=pid3,hash=h3,mode='topup',actor=uid)['events'][0]==['issue','issued']
+        assert sql(f"SELECT award_key FROM discount_redemptions WHERE wallet_pay_id={pid3}")==key
+        original=json.loads(sql(f"SELECT wallet_facts FROM discount_redemptions WHERE wallet_pay_id={pid3}"))
+        assert original['pattern']['value']==1 and original['award']['milestone']=='once'
+        sql(f"UPDATE discounts SET rule_config=JSON_SET(rule_config,'$.benefit_pattern.tiers[0].effects.money.amount',9900),is_active=0 WHERE id={rid}")
+        a=balance(uid)
+        assert run('discount_evidence_fixture',pay=pid3,mode='topup',actor=uid)['events'][0]==['admit',True]
+        run('settle_fixture',pay=pid3,actor=uid)
+        assert balance(uid)==a+109000
+        assert run('settle_fixture',pay=pid3,actor=uid)['events'][0][1]['credit']['replayed']
+        assert balance(uid)==a+109000
+        assert sql(f"SELECT CONCAT(state,':',award_state,':',award_active_key) FROM discount_redemptions WHERE wallet_pay_id={pid3}")=='consumed:earned:'+key
+        sql(f"UPDATE discounts SET is_active=1 WHERE id={rid}")
+        _,_,r=draft(uid);assert '109,900' not in body(r),r
+        assert sql(f"SELECT COUNT(*) FROM discount_redemptions WHERE discount_id={rid} AND award_active_key IS NOT NULL")=='1'
+        sql(f"UPDATE discounts SET is_active=0 WHERE id={rid}")
+        cases.append('topup_candidate_once_release_retry_earn_and_replay')
+
         # One more-than-page historical list exercises native paging, archived
         # search by numeric ID, and report Back from the selected list cursor.
         for n in range(23):

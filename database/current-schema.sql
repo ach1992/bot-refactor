@@ -1007,11 +1007,15 @@ CREATE TABLE `discount_redemptions` (
   `wallet_owner_row_id` int(11) DEFAULT NULL,
   `wallet_facts` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL,
   `wallet_entry_id` bigint(20) unsigned DEFAULT NULL,
+  `award_key` varchar(64) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+  `award_state` enum('reserved','earned','released') CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+  `award_active_key` varchar(64) CHARACTER SET ascii COLLATE ascii_bin GENERATED ALWAYS AS (if(`award_state` in ('reserved','earned'),`award_key`,NULL)) STORED,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_discount_service` (`discount_id`,`service_operation_id`),
   UNIQUE KEY `uq_discount_wallet_pay` (`wallet_pay_id`),
   UNIQUE KEY `uq_discount_gift_message` (`wallet_owner_row_id`,`gift_message_id`),
   UNIQUE KEY `uq_discount_wallet_entry` (`wallet_entry_id`),
+  UNIQUE KEY `uq_discount_award_active` (`award_active_key`),
   KEY `idx_discount_operation` (`service_operation_id`,`discount_id`),
   KEY `idx_discount_quota` (`discount_id`,`state`,`userid`),
   KEY `idx_discount_user_quota` (`discount_id`,`userid`,`state`),
@@ -1020,6 +1024,7 @@ CREATE TABLE `discount_redemptions` (
   CONSTRAINT `ck_discount_redemption_state` CHECK ( (`state`='held' AND `consumed_at` IS NULL AND `released_at` IS NULL AND `restored_at` IS NULL AND `terminal_reason` IS NULL) OR (`state`='consumed' AND `consumed_at` IS NOT NULL AND `released_at` IS NULL AND `restored_at` IS NULL AND `terminal_reason` IS NULL) OR (`state`='released' AND `consumed_at` IS NULL AND `released_at` IS NOT NULL AND `restored_at` IS NULL AND `terminal_reason` IS NOT NULL) OR (`state`='restored' AND `consumed_at` IS NOT NULL AND `released_at` IS NULL AND `restored_at` IS NOT NULL AND `terminal_reason` IS NOT NULL)),
   CONSTRAINT `fk_discount_redemption_wallet_pay` FOREIGN KEY (`wallet_pay_id`) REFERENCES `pays` (`id`),
   CONSTRAINT `fk_discount_redemption_wallet_entry` FOREIGN KEY (`wallet_entry_id`) REFERENCES `wallet_entries` (`id`),
+  CONSTRAINT `ck_discount_award` CHECK ((award_key IS NULL AND award_state IS NULL) OR (award_key IS NOT NULL AND award_key REGEXP '^[a-f0-9]{64}$' AND award_state IS NOT NULL AND ((award_state IN ('reserved','earned') AND state IN ('held','consumed')) OR (award_state='released' AND state IN ('released','restored','consumed'))))),
   CONSTRAINT `ck_discount_redemption_source` CHECK ((`service_operation_id` IS NOT NULL AND `wallet_pay_id` IS NULL AND `gift_message_id` IS NULL AND `wallet_owner_row_id` IS NULL AND `wallet_facts` IS NULL AND `wallet_entry_id` IS NULL) OR (`service_operation_id` IS NULL AND ((`wallet_pay_id` IS NULL) <> (`gift_message_id` IS NULL)) AND `wallet_owner_row_id` IS NOT NULL AND `wallet_owner_row_id`>0 AND `wallet_facts` IS NOT NULL AND json_valid(`wallet_facts`) AND ((`state`='consumed' AND `wallet_entry_id` IS NOT NULL) OR (`state` IN ('held','released') AND `wallet_entry_id` IS NULL))))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 

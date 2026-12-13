@@ -45,6 +45,184 @@ function achbotBenefitHistoryValue(mysqli $db,array $history,string $mode,int $u
     if ($node['kind']!=='activity'&&$subject===null) return null;
     return achbotAudienceActivityValues($db,$node['kind']==='activity'?$node:$node['value'],$now,[$uid],$locked,$subject)[$uid];
 }
+/** Only the proposed original event may extend retained history. A
+ * service quote cannot know its own verified net debit until its final
+ * price is settled, so a service savings/unit tier may use prior sum,
+ * while a recharge can project its known original principal. */
+function achbotBenefitCandidateSupported(array $pattern,string $mode): bool {
+    if (($pattern['metric']??null)!=='history') return false;
+    $history=$pattern['history']??[];
+    $kind=$history['kind']??null;
+    if (!in_array($kind,['activity','subject_activity'],true)) return false;
+    $leaf=$kind==='activity'?$history:($history['value']??[]);
+    $domain=achbotActivityPaymentScopeMode($leaf['metrics']??[]);
+    return $mode==='topup'?
+        $domain==='receipt'&&in_array($leaf['measure']??null,['count','sum','streak'],true):
+        $domain==='service'&&in_array($leaf['measure']??null,['count','quantity','streak'],true);
+}
+function achbotBenefitOccurrenceValidate(array $pattern,string $mode): void {
+    if (array_key_exists('candidate',$pattern) &&
+        ($pattern['candidate']!==true||!achbotBenefitCandidateSupported($pattern,$mode)))
+        throw new InvalidArgumentException('benefit_pattern_candidate');
+    if (!array_key_exists('cadence',$pattern)) return;
+    $c=$pattern['cadence'];
+    if (!is_array($c)||!in_array($c['kind']??null,['once','every','milestones'],true))
+        throw new InvalidArgumentException('benefit_pattern_cadence');
+    achbotAudienceFields($c,$c['kind']==='every'?['kind','interval']:['kind'],['cycle']);
+    if ($c['kind']!=='once'&&empty($pattern['candidate']))
+        throw new InvalidArgumentException('benefit_pattern_cadence_candidate');
+    if ($c['kind']==='every') {
+        achbotAudienceInt($c['interval'],1);
+        $history=$pattern['history'];
+        $leaf=$history['kind']==='activity'?$history:$history['value'];
+        if (!in_array($leaf['measure'],['count','streak'],true))
+            throw new InvalidArgumentException('benefit_pattern_cadence_measure');
+    }
+    if (array_key_exists('cycle',$c)) {
+        if (!is_array($c['cycle'])) throw new InvalidArgumentException('benefit_pattern_cycle');
+        achbotAudienceFields($c['cycle'],['anchor','seconds']);
+        achbotAudienceInt($c['cycle']['anchor'],1);
+        achbotAudienceInt($c['cycle']['seconds'],1);
+    }
+}
+/** A cycle is an explicitly authored absolute anchor and fixed duration.
+ * Rolling observation windows and edits to the schedule are NOT cycles. */
+function achbotBenefitPatternCycle(array $pattern,int $now): ?array {
+    $cycle=$pattern['cadence']['cycle']??null;
+    if ($cycle===null) return ['identity'=>'lifetime','from'=>null];
+    if ($now<$cycle['anchor']) return null;
+    $elapsed=$now-$cycle['anchor'];
+    $index=intdiv($elapsed,$cycle['seconds']);
+    return ['identity'=>implode(':',[$cycle['anchor'],$cycle['seconds'],$index]),
+        'from'=>$now-$elapsed%$cycle['seconds']];
+}
+function achbotBenefitPatternHistoryAt(array $config,int $now): ?array {
+    $history=achbotBenefitPatternHistory($config);
+    if ($history===null) return null;
+    $cycle=achbotBenefitPatternCycle($config['benefit_pattern'],$now);
+    if ($cycle===null) return null;
+    if ($cycle['from']===null) return $history;
+    $leaf=&$history;
+    if ($history['kind']!=='activity') $leaf=&$history['value'];
+    $old=$leaf['period']??null;
+    $from=$cycle['from'];$to=$now;
+    if (($old['kind']??null)==='rolling') $from=max($from,$now-$old['seconds']);
+    elseif ($old!==null) {$from=max($from,$old['from']);$to=min($to,$old['to']);}
+    if ($to<$from) return null;
+    $leaf['period']=['kind'=>'absolute','from'=>$from,'to'=>$to];
+    return $history;
+}
+function achbotBenefitCandidateNeedsPayment(array $config): bool {
+    $p=$config['benefit_pattern']??[];
+    if (empty($p['candidate'])) return false;
+    $history=$p['history'];
+    return isset(($history['kind']==='activity'?$history:$history['value'])['payment']);
+}
+function achbotBenefitCandidatePayment(array $q,string $mode,bool $automatic=false): ?array {
+    $payment=$q['_payment']??($q['policy']['service_payment']??null);
+    if ($mode==='topup') return $payment;
+    if ($automatic) return ['method'=>$q['price']===0?null:'wallet','network'=>null,'network_known'=>true,'origin'=>'automatic'];
+    if ($payment===null) return null;
+    if (($q['price']??null)===0) return ['method'=>null,'network'=>null,'network_known'=>true,'origin'=>'free'];
+    return $payment+['origin'=>$payment['method']==='wallet'?'wallet':'direct'];
+}
+function achbotBenefitCandidatePaymentFact(array $config,array $q,string $mode,bool $automatic=false): ?bool {
+    if (!achbotBenefitCandidateNeedsPayment($config)) return true;
+    $h=$config['benefit_pattern']['history'];
+    $leaf=$h['kind']==='activity'?$h:$h['value'];
+    return achbotPaymentScopeFact($leaf['payment'],achbotBenefitCandidatePayment($q,$mode,$automatic));
+}
+/** Project an eligible candidate WITHOUT inserting a successful event.
+ * The historical scanner owns all past event qualification. The current
+ * event independently has to match the same typed filters. */
+function achbotBenefitCandidateQualifies(array $pattern,array $history,array $q,string $mode,int $now,?array $subject,bool $automatic=false): ?bool {
+    if (empty($pattern['candidate'])) return true;
+    $leaf=$history['kind']==='activity'?$history:$history['value'];
+    if ($mode!=='topup') {
+        $metric=achbotServiceSuccessMetric((string)($q['kind']??''),$automatic?'automatic_renewal':'checkout');
+        if ($metric===null||!in_array($metric,$leaf['metrics'],true)) return false;
+    }
+    $scope=[];foreach ($leaf['scope']??[] as $field=>$ids) $scope[$field]=array_fill_keys($ids,true);
+    $checks=[achbotAudienceScopeFact($scope,$q['server_id']??null,$q['plan_id']??null,$q['_category_id']??null),
+        achbotAudiencePeriodFact($leaf['period']??null,$now,$now),
+        achbotAudienceCalendarFact($leaf['calendar']??null,$now,$now),
+        achbotBenefitCandidatePaymentFact(['benefit_pattern'=>$pattern],$q,$mode,$automatic)];
+    if ($history['kind']!=='activity') {
+        $checks[]=$subject===null?null:true;
+        if (isset($history['admission'])) $checks[]=achbotCommercialConditionFact($history['admission'],['_subject'=>$subject['current']??[]]);
+        if (!empty($history['continuous'])) $checks[]=achbotRenewConsentCurrentFact($subject['current']['consent']??[]);
+    }
+    $result=true;foreach ($checks as $check) $result=achbotAudienceCombineFact('all',$result,$check);
+    return $result;
+}
+function achbotBenefitCandidateDelta(array $pattern,array $history,array $q): ?int {
+    if (empty($pattern['candidate'])) return 0;
+    $leaf=$history['kind']==='activity'?$history:$history['value'];
+    return match($leaf['measure']) {
+        'count','streak'=>1,
+        'quantity'=>achbotAudienceActivityInteger($q['quantity']??null),
+        'sum'=>achbotAudienceActivityInteger($q['price']??null),
+        default=>null
+    };
+}
+function achbotBenefitProjectedValue(array $pattern,array $history,?int $prior,array $q): ?int {
+    if ($prior===null) return null;
+    $delta=achbotBenefitCandidateDelta($pattern,$history,$q);
+    return $delta===null||$prior>PHP_INT_MAX-$delta?null:$prior+$delta;
+}
+/** Scope follows the explicitly chosen history identity; for a normal
+ * transaction/whole-customer history the beneficiary is the customer.
+ * Only a stable verified subject, never a mutable plan or username, is
+ * included in the scope digest. */
+function achbotBenefitAwardDescriptor(array $pattern,array $selected,int $now,?array $subject=null): ?array {
+    if (!isset($pattern['cadence'])) return null;
+    $cycle=achbotBenefitPatternCycle($pattern,$now);
+    if ($cycle===null) return null;
+    $h=$pattern['history']??[];
+    $scope='customer';
+    if (in_array($h['kind']??null,['subject_activity','subject_topup_activity'],true)) {
+        if ($subject===null||!is_array($subject['identity']??null)) return null;
+        $mode=$h['kind']==='subject_topup_activity'?'reference':$h['identity'];
+        $identity=['identity'=>$subject['identity']];
+        if ($mode==='reference') $identity['order_id']=$subject['order_id'];
+        $scope=$mode.':'.hash('sha256',achbotServiceJson($identity));
+    }
+    return ['scope'=>$scope,'cycle'=>$cycle['identity'],
+        'milestone'=>$pattern['cadence']['kind']==='once'?'once':(string)$selected['value']];
+}
+/** A unique award identity is deliberately independent of mutable rule
+ * revision and quoted effect. The quote carries the original descriptor;
+ * the redemption journal owns its reservation and terminal lifetime. */
+function achbotBenefitAwardKey(array $fact,int $uid): ?string {
+    $pattern=$fact['terms']['config']['benefit_pattern']??[];
+    $c=$pattern['cadence']??null;
+    if ($c===null) {
+        if (array_key_exists('award',$fact)) throw new RuntimeException('discount_award_original_conflict');
+        return null;
+    }
+    $a=$fact['award']??null;$selected=$fact['pattern']??null;$id=$fact['id']??$fact['rule_id']??null;
+    if (!is_int($id)||$id<=0||$uid<=0||!is_array($a)||!is_array($selected)||
+        !is_int($selected['value']??null)||$selected['value']<0)
+        throw new RuntimeException('discount_award_original_conflict');
+    achbotAudienceFields($a,['scope','cycle','milestone']);
+    $h=$pattern['history']??[];$scope=$h['kind']??null;
+    $prefix=$scope==='subject_topup_activity'?'reference':($scope==='subject_activity'?$h['identity']:null);
+    if (!is_string($a['scope']) || ($prefix===null?$a['scope']!=='customer':
+        !preg_match('/\A'.preg_quote($prefix,'/').':[a-f0-9]{64}\z/D',$a['scope'])))
+        throw new RuntimeException('discount_award_scope_conflict');
+    $cy=$c['cycle']??null;
+    if (!is_string($a['cycle'])||($cy===null?$a['cycle']!=='lifetime':
+        !preg_match('/\A'.preg_quote($cy['anchor'].':'.$cy['seconds'].':','/').'(?:0|[1-9][0-9]*)\z/D',$a['cycle'])))
+        throw new RuntimeException('discount_award_cycle_conflict');
+    $milestone=$c['kind']==='once'?'once':(string)$selected['value'];
+    if ($a['milestone']!==$milestone||achbotBenefitPatternSelect($pattern,$selected['value'])!==$selected)
+        throw new RuntimeException('discount_award_milestone_conflict');
+    return hash('sha256',achbotServiceJson([$id,$uid,$a['scope'],$a['cycle'],$a['milestone']]));
+}
+function achbotBenefitAwardAvailable(mysqli $db,array $fact,int $uid,bool $locked): bool {
+    $key=achbotBenefitAwardKey($fact,$uid);
+    return $key===null||achbotProviderRow($db,'SELECT id FROM discount_redemptions WHERE award_active_key=?'.($locked?' FOR UPDATE':''),'s',[$key])===null;
+}
 function achbotBenefitPatternUnitValidate(array $effect): void {
     $kind=$effect['kind']??null;
     if ($kind==='fixed') {
@@ -59,7 +237,7 @@ function achbotBenefitPatternUnitValidate(array $effect): void {
 }
 function achbotBenefitPatternValidate(array $pattern,string $mode,array $routes=[]): void {
     if (!in_array($mode,['campaign','coupon','topup'],true)) throw new InvalidArgumentException('benefit_pattern_mode');
-    achbotAudienceFields($pattern,['kind','metric','tiers'],['maximum','history']);
+    achbotAudienceFields($pattern,['kind','metric','tiers'],['maximum','history','candidate','cadence']);
     if ($pattern['kind']!=='tiers'||!in_array($pattern['metric'],achbotBenefitPatternMetrics($mode),true)||
         !is_array($pattern['tiers'])||!array_is_list($pattern['tiers'])||!$pattern['tiers'])
         throw new InvalidArgumentException('benefit_pattern_shape');
@@ -67,6 +245,7 @@ function achbotBenefitPatternValidate(array $pattern,string $mode,array $routes=
         if (!is_array($pattern['history']??null)) throw new InvalidArgumentException('benefit_pattern_history');
         achbotBenefitHistoryNode($pattern['history'],$mode);
     } elseif (array_key_exists('history',$pattern)) throw new InvalidArgumentException('benefit_pattern_history');
+    achbotBenefitOccurrenceValidate($pattern,$mode);
     $previous=-1;
     foreach ($pattern['tiers'] as $tier) {
         if (!is_array($tier)) throw new InvalidArgumentException('benefit_pattern_tier');
@@ -107,11 +286,14 @@ function achbotBenefitPatternCurrentValue(array $pattern,array $base): ?int {
 function achbotBenefitPatternSelect(array $pattern,int $value): ?array {
     if ($value<0) throw new InvalidArgumentException('benefit_pattern_value');
     if (isset($pattern['maximum'])&&$value>$pattern['maximum']) return null;
+    $cadence=$pattern['cadence']??null;
+    if (($cadence['kind']??null)==='every' && ($value===0||$value%$cadence['interval']!==0)) return null;
     $chosen=null;
     foreach ($pattern['tiers'] as $row) {
         if ($row['threshold']>$value) break;
         $chosen=$row;
     }
+    if (($cadence['kind']??null)==='milestones' && ($chosen===null||$value!==$chosen['threshold'])) return null;
     return $chosen===null?null:['metric'=>$pattern['metric'],'value'=>$value,'threshold'=>$chosen['threshold'],'effects'=>$chosen['effects']];
 }
 function achbotBenefitPatternResolve(array $terms,array $base,?int $historyValue=null): ?array {

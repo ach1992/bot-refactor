@@ -242,7 +242,7 @@ def apply_current_adjacent_migration(work:Path,env:dict,dbname:str):
     # Compare original service bytes across the additive completion-clock
     # migration. A checksum across different DDL is not a data proof.
     originals={}
-    for table in ('service_operations','pays','payment_attempts'):
+    for table in ('service_operations','pays','payment_attempts','discount_redemptions'):
         columns=surviving_table_columns(work,env,dbname,table,set())
         originals[table]=(columns,table_value_projection(work,env,dbname,table,columns))
     transition=json.loads((ROOT/'update/transition.json').read_text())
@@ -270,6 +270,7 @@ echo 'PASS';
         ('payment_attempts','issued_at_us IS NOT NULL OR local_verified_at_us IS NOT NULL')):
         assert sql_command(work,env,'SELECT COUNT(*) FROM '+table+' WHERE '+predicate,dbname).strip()=='0',table
     assert sql_command(work,env,'SELECT COUNT(*) FROM service_operations WHERE successful_at_us IS NOT NULL',dbname).strip()=='0'
+    assert sql_command(work,env,'SELECT COUNT(*) FROM discount_redemptions WHERE award_key IS NOT NULL OR award_state IS NOT NULL OR award_active_key IS NOT NULL',dbname).strip()=='0'
 
 def sql_command(work:Path,env:dict,sql:str,dbname=None):
     # Older MariaDB clients may default to utf8mb3 despite a utf8mb4 schema.

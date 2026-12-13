@@ -273,7 +273,15 @@ transition decrements remaining exactly once, release does not increment
 it, and a verified eligible restoration increments it once. Unlimited
 (-1) is explicit; zero is a finite exhausted allowance. Per-user capacity includes historical baseline, held
 and consumed uses less explicit grants. Restored/released rows remain
-durable evidence. A stale UI or presentation-only cancellation cannot
+durable evidence. Optional cadence adds a distinct milestone reservation
+to that same journal: a stable award key, reserved/earned/released state,
+and a nullable generated unique active key. Funding a service consumes
+ordinary allowance but does not earn the milestone. Verified service
+completion earns it within the terminal transaction; terminal non-success
+releases the unearned key without erasing the original journal. For
+recharge, verified principal earns it independently of any pending reward
+credit. Existing rows retain NULL award fields; no historic milestones
+are inferred. A stale UI or presentation-only cancellation cannot
 release an unresolved external claim. Late money for an invalidated
 original service retains the existing Wallet-only recovery path.
 

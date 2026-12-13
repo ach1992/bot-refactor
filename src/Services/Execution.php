@@ -89,6 +89,7 @@ function achbotServiceExecuteStep(mysqli $db,int $id,array $presentation=[],bool
             if ($finalizing) {
                 achbotServiceReferralReserveLocked($db,$op,$quote);
                 achbotServiceStageCompletionReportsLocked($db,$op,$quote);
+                achbotDiscountServiceAwardsFinalizeLocked($db,$op,$quote,true);
             }
             achbotServiceExecutionAdvanceLocked($db,$id,$stage);
             if (!$db->commit()) throw new RuntimeException('service_worker_commit');
@@ -117,6 +118,7 @@ function achbotServiceExecuteStep(mysqli $db,int $id,array $presentation=[],bool
             if ($done && $finalizing) {
                 achbotServiceReferralReserveLocked($db,$current,$original);
                 achbotServiceStageCompletionReportsLocked($db,$current,$original);
+                achbotDiscountServiceAwardsFinalizeLocked($db,$current,$original,true);
             }
             achbotServiceExecutionAdvanceLocked($db,$id,$stage,$token,$claimStage);
             if (!$db->commit()) throw new RuntimeException('service_worker_result_commit');

@@ -1815,10 +1815,55 @@ def main():
                     assert sql(f"SELECT price FROM pays WHERE id={fourth}")=='80'
                     assert php(mode,'checkout_wallet',hash=hfirst,actor=uid)['status']=='already_funded'
                     sql(f"UPDATE discounts SET is_active=0 WHERE id={hid}")
+                    # Candidate is prospective, never a completed event. The
+                    # same third-operation identity cannot be held twice.
+                    recurring=dict(historical,candidate=True,cadence=dict(kind='every',interval=3))
+                    mid,_=rule('campaign','milestone',recurring,20002)
+                    pid,h=draft('milestone-reserve',100);fact=view(pid)['campaign']
+                    assert fact['pattern']['value']==3 and fact['award']==dict(scope='customer',cycle='lifetime',milestone='3'),fact
+                    funded=php(mode,'checkout_wallet',hash=h,actor=uid);assert funded['status']=='funded',funded
+                    midop=funded['operation']
+                    key=sql(f"SELECT award_key FROM discount_redemptions WHERE service_operation_id={midop} AND discount_id={mid}")
+                    assert len(key)==64 and sql(f"SELECT CONCAT(state,':',award_state,':',award_active_key) FROM discount_redemptions WHERE service_operation_id={midop} AND discount_id={mid}")=='consumed:reserved:'+key
+                    pending,hpending=draft('milestone-pending',100)
+                    assert view(pending).get('campaign') is None and sql(f"SELECT price FROM pays WHERE id={pending}")=='100'
+                    # Pause/edit is not a new campaign or a new award cycle.
+                    changed=dict(recurring,tiers=[tier(1,money=money(15)),tier(2,money=money(25))])
+                    sql(f"UPDATE discounts SET rule_config=JSON_SET(rule_config,'$.benefit_pattern',JSON_EXTRACT('{json.dumps(changed)}','$')),is_active=0 WHERE id={mid}")
+                    assert php(mode,'checkout_wallet',hash=h,actor=uid)['status']=='already_funded'
+                    for stage in ('applied','completed'):step(mode,midop,stage)
+                    assert sql(f"SELECT CONCAT(state,':',award_state,':',award_active_key) FROM discount_redemptions WHERE service_operation_id={midop} AND discount_id={mid}")=='consumed:earned:'+key
+                    sql(f"UPDATE discounts SET is_active=1 WHERE id={mid}")
+                    after,hafter=draft('milestone-fourth',100)
+                    assert view(after).get('campaign') is None
+                    assert sql(f"SELECT COUNT(*) FROM discount_redemptions WHERE discount_id={mid}")=='1'
+                    sql(f"UPDATE discounts SET is_active=0 WHERE id={mid}")
+                    # Unfunded external cancellation releases a reserved
+                    # milestone without deleting its original evidence.
+                    once=dict(pattern,cadence=dict(kind='once'))
+                    oid,_=rule('campaign','milestone-once',once,20003)
+                    pid,h=draft('once-manual',100)
+                    assert php(mode,'checkout_manual',pay=pid,actor=uid,submit=True)
+                    rejected=int(sql(f"SELECT checkout_operation_id FROM pays WHERE id={pid}"))
+                    key=sql(f"SELECT award_active_key FROM discount_redemptions WHERE service_operation_id={rejected} AND discount_id={oid}")
+                    assert len(key)==64
+                    assert sql(f"SELECT CONCAT(state,':',award_state) FROM discount_redemptions WHERE service_operation_id={rejected} AND discount_id={oid}")=='held:reserved'
+                    assert php(mode,'checkout_reject',pay=pid,hash=h,owner=uid)
+                    assert sql(f"SELECT CONCAT(state,':',award_state,':',award_key,':',award_active_key IS NULL) FROM discount_redemptions WHERE service_operation_id={rejected} AND discount_id={oid}")=='released:released:'+key+':1'
+                    pid,h=draft('once-retry',100)
+                    assert view(pid)['campaign']['award']['milestone']=='once'
+                    retry=php(mode,'checkout_wallet',hash=h,actor=uid);assert retry['status']=='funded',retry
+                    op=retry['operation']
+                    assert sql(f"SELECT award_active_key FROM discount_redemptions WHERE service_operation_id={op} AND discount_id={oid}")==key
+                    for stage in ('applied','completed'):step(mode,op,stage)
+                    assert sql(f"SELECT CONCAT(state,':',award_state) FROM discount_redemptions WHERE service_operation_id={op} AND discount_id={oid}")=='consumed:earned'
+                    after,hafter=draft('once-done',100)
+                    assert view(after).get('campaign') is None
                 finally:
                     if ids:sql("UPDATE discounts SET is_active=0 WHERE id IN ("+','.join(map(str,ids))+")")
                     sql(f"UPDATE server_plans SET price={old_price} WHERE id=7")
                 cases.append(mode+'_current_transaction_tier_original_quote_and_coupon_stage')
+                cases.append(mode+'_candidate_milestone_original_reservation_and_success')
 
             def subject_history_cases(mode):
                 def subscription(suffix):
