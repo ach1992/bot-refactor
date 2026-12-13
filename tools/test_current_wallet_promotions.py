@@ -371,6 +371,7 @@ case 'credited_activity_fixture':
         sql("UPDATE setting SET value=JSON_SET(value,'$.manualTrxWallet','TJRabPrwbZy45sbavfcjinPJC18kjpRTv8','$.manualTrxRateToman',1000) WHERE type='PAYMENT_KEYS'")
         def credited_total():
             return int(sql("SELECT COALESCE(SUM(delta_toman),0) FROM wallet_entries WHERE userid=2001 AND source_kind='payment_credit'"))
+        manual_events=[]
         for method,network in [('gift_card',None),('manual_usdt','BEP20'),('manual_trx','TRON')]:
             original_total=credited_total()
             pid,h,_=draft()
@@ -394,6 +395,52 @@ case 'credited_activity_fixture':
                               credited('count',1,payment={'networks':[network]})])
                 expected.extend([[True,False],[True,True],[True,False]])
             assert facts(tests)==expected,(method,facts(tests))
+            entry=int(sql(f"SELECT wallet_credit_entry_id FROM payment_attempts WHERE pay_row_id={pid}"))
+            original_stamp=sql(f"SELECT created_at FROM wallet_entries WHERE id={entry}")
+            manual_events.append((entry,original_stamp,pid))
+        # Reposition only owned disposable ledger fixtures. UTC midnight and
+        # the overnight start-day rule must use credit time, not request time.
+        from datetime import datetime,timezone
+        clock=max(int(time.time()),int(sql("SELECT MAX(TIMESTAMPDIFF(SECOND,'1970-01-01 00:00:00',created_at)) FROM wallet_entries")))
+        monday=int(datetime(2024,1,1,tzinfo=timezone.utc).timestamp())
+        times=[monday+23*3600,monday+24*3600+3600,monday+24*3600+2*3600]
+        window={'kind':'absolute','from':times[0],'to':times[-1]}
+        matching={'methods':['gift_card','manual_trx']}
+        calendar={'timezone':'UTC','weekdays':[1],'start':22*3600,'end':3*3600}
+        try:
+            for (entry,_,_),ts in zip(manual_events,times):
+                sql(f"UPDATE wallet_entries SET created_at=DATE_ADD('1970-01-01 00:00:00',INTERVAL {ts} SECOND) WHERE id={entry}")
+            tests=[credited('count',2,period=window,payment=matching),
+                   credited('streak',1,period=window,payment=matching),
+                   credited('streak',2,period=window,payment=matching),
+                   credited('count',3,period=window,calendar=calendar),
+                   credited('streak',3,period=window,calendar=calendar),
+                   credited('streak',2,period=window,max_gap_seconds=3600),
+                   credited('streak',1,period=window,max_gap_seconds=3599),
+                   credited('count',2,period=window,calendar=dict(calendar,end=2*3600)),
+                   credited('streak',0,period=window,calendar=dict(calendar,end=2*3600))]
+            expected_first=[True,True,False,True,True,True,True,True,True]
+            assert [v[0] for v in facts(tests,'+03:30')]==expected_first,facts(tests)
+            # A corrupted original can belong anywhere in the selected
+            # history. Even an apparent final success cannot prove a streak.
+            last=manual_events[-1][2]
+            pin=sql(f"SELECT wallet_invoice_sha256 FROM payment_attempts WHERE pay_row_id={last}")
+            try:
+                sql(f"UPDATE payment_attempts SET wallet_invoice_sha256=REPEAT('0',64) WHERE pay_row_id={last}")
+                assert facts([credited('streak',1,period=window,payment=matching)])[0][0] is None
+            finally:
+                sql(f"UPDATE payment_attempts SET wallet_invoice_sha256='{pin}' WHERE pay_row_id={last}")
+            # Both instances of a repeated DST wall-clock hour qualify.
+            fall=int(datetime(2024,11,3,5,30,tzinfo=timezone.utc).timestamp())
+            for (entry,_,_),ts in zip(manual_events,[fall,fall+3600,fall+7200]):
+                sql(f"UPDATE wallet_entries SET created_at=DATE_ADD('1970-01-01 00:00:00',INTERVAL {ts} SECOND) WHERE id={entry}")
+            dst={'timezone':'America/New_York','weekdays':[7],'start':3600,'end':7200}
+            period={'kind':'absolute','from':fall,'to':fall+7200}
+            assert [v[0] for v in facts([credited('count',2,period=period,calendar=dst),credited('streak',0,period=period,calendar=dst)])]==[True,True]
+        finally:
+            for entry,stamp,_ in manual_events:
+                sql(f"UPDATE wallet_entries SET created_at='{stamp}' WHERE id={entry}")
+        cases.append('verified credit calendar and consecutive success history')
         cases.append('verified payment and recharge history method network and unknown proof')
         sql(f"UPDATE discounts SET is_active=0 WHERE id={manual}")
         cases.append('all registered manual methods preserve nominal reward and original replay')

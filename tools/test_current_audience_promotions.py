@@ -350,6 +350,13 @@ def verify_full_success_activity(run,sql,now,day):
             (act(all_types,'sum',430),[True,False,None,None,None,False]),
             (act(['success_buy'],'quantity',3),[True,False,None,None,None,False]),
             (act(renew,'count',2),[True,False,None,False,False,False]),
+            (act(renew,'streak',2),[True,None,None,False,False,False]),
+            (act(renew,'streak',2,max_gap_seconds=3*day),[True,None,None,False,False,False]),
+            (act(renew,'streak',1,max_gap_seconds=3*day-1),[True,None,None,False,False,False]),
+            (act(renew,'streak',0,max_gap_seconds=day),[True,None,None,True,True,True]),
+            (act(renew,'streak',1,op='at_least',payment={'origins':['automatic']}),[True,None,None,False,False,False]),
+            (act(renew,'streak',1,payment={'origins':['automatic']}),[None,None,None,False,False,False]),
+            (act(renew,'count',2,calendar={'timezone':'UTC','start':0,'end':86400}),[True,None,None,False,False,False]),
             (act(['success_manual_renew'],'count',1),[True,True,None,False,False,False]),
             (act(['success_auto_renew'],'count',1),[True,False,None,False,False,False]),
             (act(renew,'count',0,period=recent),[False,None,None,True,True,True]),
@@ -373,8 +380,14 @@ def verify_full_success_activity(run,sql,now,day):
             act(['renew','success_auto_renew'],'count',1),
             act(['renew','success_manual_renew'],'count',1),
             act(['success_auto_renew'],'quantity',1),
-            act(['success_buy','credited_topup'],'sum',1)
-        ])==[True]*5
+            act(['success_buy','credited_topup'],'sum',1),
+            act(['renew'],'streak',1),
+            act(renew,'count',1,max_gap_seconds=day),
+            act(renew,'streak',1,max_gap_seconds=0),
+            act(renew,'count',1,calendar={'timezone':'not/a-zone'}),
+            act(renew,'count',1,calendar={'timezone':'UTC','start':3600,'end':3600}),
+            act(renew,'count',1,calendar={'timezone':'UTC','weekdays':[1,1]})
+        ])==[True]*11
         assert sql('CHECKSUM TABLE users,pays,wallet_entries,service_operations')==before
     finally:
         sql(f"DELETE FROM pays WHERE user_id IN ({owner_list}); DELETE FROM service_operations WHERE userid IN ({owner_list}); DELETE FROM wallet_entries WHERE userid IN ({owner_list}); DELETE FROM users WHERE userid IN ({owner_list})")

@@ -634,6 +634,21 @@ A zero-price success has no monetary method, even when it was confirmed
 using the Wallet action. Missing or conflicting original funding proof
 is unknown for scoped history, not absence. Unscoped full-success history
 does not require this additional proof or load the payment joins.
+Verified activity also supports consecutive-success history (`streak`) and
+optional calendar filters. Choose an explicit IANA time zone, optional ISO
+weekdays, and an optional half-open local time window; overnight hours
+belong to the starting day, including across daylight-saving transitions.
+The selected operation types, scope, and historical period define the
+event stream. A proven success outside the selected payment or calendar
+conditions breaks the consecutive suffix; a failed or partial operation
+does not become a success. Optional maximum elapsed gap applies both
+between successes and to the observation or historical period end.
+Actual credit/completion instants determine ordering; equal instants use
+the original durable operation identity. Missing chronological evidence
+does not prove a streak. Known later breaks may resolve uncertainty from
+earlier positioned events; an unpositionable possible event remains
+unknown. Ordinary counts remain cumulative, independent of streak breaks.
+
 Do not select the historical and verified representation of the same
 operation type in one measure; compose separate conditions if needed.
 Existing history and sales reporting semantics are unchanged.

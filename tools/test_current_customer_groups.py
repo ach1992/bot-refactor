@@ -396,7 +396,7 @@ def verify_groups():
         cases.append('group_verified_recharge_shared_editor_preview_confirm')
         before=no_writes()
         r=tap(open_group('Full successful renewal fixture'),'conditions','add','activity','rich_activity')
-        r=tap(r,'rich_measure','rich_pick_count','rich_metrics')
+        r=tap(r,'rich_measure','rich_pick_streak','rich_metrics')
         for metric in ('success_buy','success_manual_renew','success_auto_renew','success_volume','success_time'):
             assert actions(r)['rich_pick_'+metric]['text']==message('payment.promotions.rich_metric_'+metric)
         r=tap(r,'rich_pick_success_manual_renew','rich_pick_success_auto_renew','rich_done')
@@ -404,10 +404,17 @@ def verify_groups():
         r=tap(r,'rich_period','rich_rolling');r=submit('90d')
         r=tap(r,'rich_payment_methods','rich_payment_toggle_wallet','rich_done')
         r=tap(r,'rich_payment_origins','rich_payment_toggle_wallet','rich_payment_toggle_automatic','rich_done')
+        r=tap(r,'rich_gap');r=submit('7d')
+        r=tap(r,'rich_calendar','rich_calendar_tz');r=submit('Asia/Tehran')
+        r=tap(r,'rich_calendar_day_1','rich_calendar_day_7','rich_calendar_hours');r=submit('22:00-06:00')
+        r=tap(r,'rich_calendar_done')
+        # The calendar editor is a private working form; going back discards edits.
+        r=tap(r,'rich_calendar','rich_calendar_day_3','rich_back')
         r=tap(r,'rich_confirm')
-        full={'kind':'activity','measure':'count','metrics':['success_manual_renew','success_auto_renew'],
+        full={'kind':'activity','measure':'streak','metrics':['success_manual_renew','success_auto_renew'],
               'operator':'at_least','value':3,'period':{'kind':'rolling','seconds':90*86400},
-              'payment':{'methods':['wallet'],'origins':['wallet','automatic']}}
+              'payment':{'methods':['wallet'],'origins':['wallet','automatic']},'max_gap_seconds':604800,
+              'calendar':{'timezone':'Asia/Tehran','weekdays':[1,7],'start':79200,'end':21600}}
         assert definition()==full
         r=tap(r,'back','preview')
         assert 'confirm' in actions(r) and state()['preview']['stats']['proposed_count']==0,r

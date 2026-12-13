@@ -258,7 +258,9 @@ function achbotVerifiedReceiptActivitySource(bool $locked,bool $topupOnly): arra
     return ['from'=>$from,'owner'=>'p.user_id',
         'predicate'=>($topupOnly?"p.type='INCREASE_WALLET' AND ":"")."(p.state IN ('paid','approved','auto_cart_approved','paid_with_wallet')
             OR a.wallet_credit_entry_id IS NOT NULL)".($topupOnly?"":" AND (a.wallet_credit_entry_id IS NOT NULL OR p.state<>'paid_with_wallet')"),
-        'date'=>"TIMESTAMPDIFF(SECOND,'1970-01-01 00:00:00',w.created_at)",'amount'=>'w.delta_toman','quantity'=>'NULL',
+        'date'=>"TIMESTAMPDIFF(SECOND,'1970-01-01 00:00:00',w.created_at)",
+        'event_us'=>"TIMESTAMPDIFF(MICROSECOND,'1970-01-01 00:00:00',w.created_at)",'event_id'=>'p.id',
+        'amount'=>'w.delta_toman','quantity'=>'NULL',
         'server'=>'NULL','plan'=>'NULL',
         'evidence'=>achbotReceiptActivityProjection()];
 }

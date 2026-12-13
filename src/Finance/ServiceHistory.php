@@ -286,7 +286,8 @@ function achbotServiceSuccessActivitySources(array $metrics,bool $locked,bool $p
     return [
         ['from'=>$from,'owner'=>'o.userid',
             'predicate'=>"o.stage='completed' AND o.resolution_kind IS NULL AND o.refund_entry_id IS NULL AND o.cancelled_count=0 AND (".implode(' OR ',$predicates).')',
-            'date'=>'o.successful_at_us DIV 1000000','amount'=>'NULL','quantity'=>'NULL',
+            'date'=>'o.successful_at_us DIV 1000000','event_us'=>'o.successful_at_us','event_id'=>'o.id',
+            'amount'=>'NULL','quantity'=>'NULL',
             'server'=>'o.target_server_id','plan'=>"CAST(JSON_VALUE(o.quote_payload,'$.request.plan_id') AS UNSIGNED)",
             'evidence'=>"JSON_OBJECT(".implode(',',$json).")",'proof_kind'=>2],
         // Legacy paid-looking receipts could be successes, but do not

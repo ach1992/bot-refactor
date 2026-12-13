@@ -24,6 +24,7 @@ function achbotRichConditionHelp(string $kind): string {
 }
 function achbotRichConditionMeasures(): array {
     return ['count'=>achbotMessage('payment.promotions.rich_measure_count'),
+        'streak'=>achbotMessage('payment.promotions.rich_measure_streak'),
         'quantity'=>achbotMessage('payment.promotions.rich_measure_quantity'),
         'sum'=>achbotMessage('payment.promotions.rich_measure_sum'),
         'mean'=>achbotMessage('payment.promotions.rich_measure_mean'),
@@ -59,7 +60,7 @@ function achbotRichConditionStart(string $kind,?array $existing=null): array {
     return ['leaf'=>$leaf,'step'=>'home'];
 }
 function achbotRichConditionInputStep(array $f): bool {
-    return in_array($f['step'],['value','rolling','absolute','expiry','search','ids'],true);
+    return in_array($f['step'],['value','rolling','absolute','expiry','search','ids','gap','calendar_tz','calendar_hours'],true);
 }
 function achbotRichConditionDate(int $ts): string {
     return (new DateTimeImmutable('@'.$ts))->setTimezone(new DateTimeZone('Asia/Tehran'))->format('Y-m-d H:i:s');
@@ -71,6 +72,33 @@ function achbotRichConditionValueLabel(array $n,int $v): string {
         'sum','mean'=>number_format($v,0,'.',',').achbotMessage('labels.currency_toman_suffix'),
         default=>number_format($v,0,'.',',')
     };
+}
+function achbotRichCalendarWeekdays(): array {
+    return [1=>achbotMessage('payment.promotions.rich_monday'),2=>achbotMessage('payment.promotions.rich_tuesday'),
+        3=>achbotMessage('payment.promotions.rich_wednesday'),4=>achbotMessage('payment.promotions.rich_thursday'),
+        5=>achbotMessage('payment.promotions.rich_friday'),6=>achbotMessage('payment.promotions.rich_saturday'),
+        7=>achbotMessage('payment.promotions.rich_sunday')];
+}
+function achbotRichCalendarClock(int $seconds): string {
+    return sprintf('%02d:%02d:%02d',intdiv($seconds,3600),intdiv($seconds%3600,60),$seconds%60);
+}
+function achbotRichCalendarLabel(array $c): string {
+    $days=achbotRichCalendarWeekdays();
+    return ($c['timezone']??achbotMessage('payment.promotions.rich_incomplete')).' / '.
+        (isset($c['weekdays'])?implode(' / ',array_map(static fn($d)=>$days[$d],$c['weekdays'])):achbotMessage('payment.promotions.rich_all_weekdays')).
+        ' / '.(isset($c['start'])?achbotRichCalendarClock($c['start']).' – '.achbotRichCalendarClock($c['end']):achbotMessage('payment.promotions.rich_all_hours'));
+}
+function achbotRichCalendarTimeInput(string $v): array {
+    if (!preg_match('/^([0-9]{2}):([0-9]{2})(?::([0-9]{2}))?\s*-\s*([0-9]{2}):([0-9]{2})(?::([0-9]{2}))?$/D',$v,$m))
+        throw new InvalidArgumentException('audience_activity_hours');
+    $seconds=static function(int $h,int $m,int $s): int {
+        if ($h>24||$m>59||$s>59||($h===24&&($m!==0||$s!==0))) throw new InvalidArgumentException('audience_activity_hours');
+        return $h*3600+$m*60+$s;
+    };
+    $start=$seconds((int)$m[1],(int)$m[2],(int)($m[3]??0));
+    $end=$seconds((int)$m[4],(int)$m[5],(int)($m[6]??0));
+    if ($start===86400||$start===$end) throw new InvalidArgumentException('audience_activity_hours');
+    return ['start'=>$start,'end'=>$end];
 }
 function achbotRichConditionLabel(array $n): string {
     $s=achbotRichConditionKinds()[$n['kind']];
@@ -91,6 +119,8 @@ function achbotRichConditionLabel(array $n): string {
             ($p['kind']==='rolling'?achbotMessage('payment.promotions.rich_rolling_label',['value'=>(string)$p['seconds']]):
                 achbotRichConditionDate($p['from']).' / '.achbotRichConditionDate($p['to'])));
     }
+    if (isset($n['calendar'])) $s.=' — '.achbotMessage('payment.promotions.rich_calendar').': '.achbotRichCalendarLabel($n['calendar']);
+    if (isset($n['max_gap_seconds'])) $s.=' — '.achbotMessage('payment.promotions.rich_gap').': '.achbotMessage('payment.promotions.rich_seconds',['value'=>(string)$n['max_gap_seconds']]);
     foreach (['rules','broadcasts','segments'] as $k) if (isset($n[$k])) $s.=' — '.achbotPromoGuideScopeLabel($k).': '.count($n[$k]);
     foreach ($n['scope']??[] as $k=>$ids) $s.=' — '.achbotPromoGuideScopeLabel($k).': '.count($ids);
     foreach ($n['payment']??[] as $field=>$ids) {
@@ -173,6 +203,11 @@ function achbotRichConditionView(mysqli $db,array $f,int $now): array {
         if ($n['kind']==='activity') {
             $add(achbotMessage('payment.promotions.rich_choose_measure'),'rich_measure');
             $add(achbotMessage('payment.promotions.rich_choose_metrics'),'rich_metrics');
+            if (achbotActivityPaymentScopeMode($n['metrics']??[])!==null||isset($n['calendar']))
+                $add(achbotMessage('payment.promotions.rich_calendar'),'rich_calendar');
+            if (($n['measure']??null)==='streak'||isset($n['max_gap_seconds']))
+                $add(achbotMessage('payment.promotions.rich_gap'),'rich_gap');
+            if (($n['measure']??null)==='streak') $lines[]=achbotMessage('payment.promotions.rich_streak_help');
         }
         if (in_array($n['kind'],['subscription_count','promotion_use'],true)) $add(achbotMessage('payment.promotions.rich_choose_status'),'rich_status');
         if (($n['status']??null)==='expiring') $add(achbotMessage('payment.promotions.rich_expiry'),'rich_expiry');
@@ -197,6 +232,17 @@ function achbotRichConditionView(mysqli $db,array $f,int $now): array {
             $add(($selected?'✓ ':'').$label,'rich_pick_'.$k);
         }
         if ($step==='metrics') $add(achbotMessage('payment.promotions.rich_done'),'rich_done');
+    } elseif ($step==='calendar') {
+        $c=$f['calendar'];
+        $lines[]=achbotRichCalendarLabel($c);
+        $lines[]=achbotMessage('payment.promotions.rich_calendar_help');
+        $add(achbotMessage('payment.promotions.rich_calendar_tz'),'rich_calendar_tz');
+        foreach (achbotRichCalendarWeekdays() as $day=>$label)
+            $add((in_array($day,$c['weekdays']??[],true)?'✓ ':'').$label,'rich_calendar_day_'.$day);
+        $add(achbotMessage('payment.promotions.rich_calendar_hours'),'rich_calendar_hours');
+        if (isset($c['start'])) $add(achbotMessage('payment.promotions.rich_all_hours'),'rich_calendar_all_hours');
+        if (isset($c['timezone'])) $add(achbotMessage('payment.promotions.rich_done'),'rich_calendar_done');
+        $add(achbotMessage('payment.promotions.rich_clear_calendar'),'rich_calendar_clear');
     } elseif ($step==='payment_scope') {
         $field=$f['payment_field'];$selected=$n['payment'][$field]??[];
         $lines[]=achbotRichPaymentScopeLabel($field);
@@ -231,8 +277,12 @@ function achbotRichConditionView(mysqli $db,array $f,int $now): array {
             'absolute'=>achbotMessage('payment.promotions.rich_absolute_input'),
             'expiry'=>achbotMessage('payment.promotions.rich_expiry_input'),
             'search'=>achbotMessage('payment.promotions.rich_search_input'),
-            'ids'=>achbotMessage('payment.promotions.rich_ids_input')
+            'ids'=>achbotMessage('payment.promotions.rich_ids_input'),
+            'gap'=>achbotMessage('payment.promotions.rich_gap_input'),
+            'calendar_tz'=>achbotMessage('payment.promotions.rich_calendar_tz_input'),
+            'calendar_hours'=>achbotMessage('payment.promotions.rich_calendar_hours_input')
         };
+        if ($step==='gap'&&isset($n['max_gap_seconds'])) $add(achbotMessage('payment.promotions.rich_clear_gap'),'rich_gap_clear');
         if ($step==='value'&&($n['operator']??null)==='between') $lines[]=achbotMessage('payment.promotions.rich_two_values');
     }
     $add(achbotMessage('payment.customer_groups.back'),'rich_back');
@@ -244,11 +294,17 @@ function achbotRichConditionAction(mysqli $db,array &$f,string $action,int $now)
     $n=&$f['leaf'];$step=$f['step'];
     if ($action==='rich_back') {
         if ($step==='home') return 'cancel';
-        $f['step']=in_array($step,['search','ids'],true)?'list':(in_array($step,['rolling','absolute'],true)?'period':'home');
+        if ($step==='calendar') unset($f['calendar']);
+        $f['step']=match($step){'search','ids'=>'list','rolling','absolute'=>'period',
+            'calendar_tz','calendar_hours'=>'calendar',default=>'home'};
         return 'stay';
     }
     if ($step==='home') {
         if ($action==='rich_confirm') {achbotAudienceValidate($n,$now);return 'commit';}
+        if ($n['kind']==='activity'&&$action==='rich_calendar'&&
+            (achbotActivityPaymentScopeMode($n['metrics']??[])!==null||isset($n['calendar']))) {
+            $f['calendar']=$n['calendar']??[];$f['step']='calendar';return 'stay';
+        }
         if (preg_match('/^rich_payment_(methods|networks|origins)$/D',$action,$m)&&in_array($m[1],achbotRichPaymentScopeFields($n),true)) {
             $f['step']='payment_scope';$f['payment_field']=$m[1];return 'stay';
         }
@@ -258,7 +314,10 @@ function achbotRichConditionAction(mysqli $db,array &$f,string $action,int $now)
         $next=substr($action,5);
         $allowed=$n['kind']==='segment_ref'?[]:['operator'];
         if (isset($n['operator'])&&($n['kind']!=='activity'||isset($n['measure']))) $allowed[]='value';
-        if ($n['kind']==='activity') array_push($allowed,'measure','metrics');
+        if ($n['kind']==='activity') {
+            array_push($allowed,'measure','metrics');
+            if (($n['measure']??null)==='streak'||isset($n['max_gap_seconds'])) $allowed[]='gap';
+        }
         if (in_array($n['kind'],['subscription_count','promotion_use'],true)) $allowed[]='status';
         if (($n['status']??null)==='expiring') $allowed[]='expiry';
         if (!in_array($n['kind'],['subscription_count','segment_ref'],true)) $allowed[]='period';
@@ -281,6 +340,25 @@ function achbotRichConditionAction(mysqli $db,array &$f,string $action,int $now)
             }
             return 'stay';
         }
+    } elseif ($step==='calendar') {
+        $c=&$f['calendar'];
+        if ($action==='rich_calendar_done') {
+            achbotAudienceCalendarValidate($c);
+            if (isset($c['weekdays'])||isset($c['start'])) $n['calendar']=$c;
+            else unset($n['calendar']);
+            unset($f['calendar']);$f['step']='home';return 'stay';
+        }
+        if ($action==='rich_calendar_clear') {unset($n['calendar'],$f['calendar']);$f['step']='home';return 'stay';}
+        if ($action==='rich_calendar_all_hours') {unset($c['start'],$c['end']);return 'stay';}
+        if (in_array($action,['rich_calendar_tz','rich_calendar_hours'],true)) {$f['step']=substr($action,5);return 'stay';}
+        if (preg_match('/^rich_calendar_day_([1-7])$/D',$action,$m)) {
+            $day=(int)$m[1];$days=$c['weekdays']??[];
+            $days=in_array($day,$days,true)?array_values(array_diff($days,[$day])):[...$days,$day];
+            if ($days) {sort($days);$c['weekdays']=$days;} else unset($c['weekdays']);
+            return 'stay';
+        }
+    } elseif ($step==='gap'&&$action==='rich_gap_clear') {
+        unset($n['max_gap_seconds']);$f['step']='home';return 'stay';
     } elseif ($step==='payment_scope') {
         $field=$f['payment_field'];
         if ($action==='rich_done') {$f['step']='home';unset($f['payment_field']);return 'stay';}
@@ -322,6 +400,15 @@ function achbotRichConditionDuration(string $v,int $min=0): int {
 }
 function achbotRichConditionInput(array &$f,string $text,int $now): void {
     $n=&$f['leaf'];$step=$f['step'];$v=trim(achbotPromoGuideDigits($text));
+    if ($step==='calendar_tz'||$step==='calendar_hours') {
+        if ($step==='calendar_tz') {achbotAudienceCalendarZone($v);$f['calendar']['timezone']=$v;}
+        else $f['calendar']=array_replace($f['calendar'],achbotRichCalendarTimeInput($v));
+        $f['step']='calendar';return;
+    }
+    if ($step==='gap') {
+        $n['max_gap_seconds']=achbotAudienceInt(achbotRichConditionDuration($v,1),1,intdiv(PHP_INT_MAX,1000000));
+        $f['step']='home';return;
+    }
     if ($step==='search') {
         if ($v===''||!mb_check_encoding($v,'UTF-8')) throw new InvalidArgumentException('promotion_search');
         $f['query']=$v;achbotRichConditionListReset($f);$f['step']='list';return;

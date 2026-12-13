@@ -591,6 +591,7 @@ REQUIRED_SCENARIOS = {
         "top-up preview, exact admission, original receipt, principal+bonus and replay",
         "verified recharge activity principal actual UTC instant and unknown original evidence",
         "verified payment and recharge history method network and unknown proof",
+        "verified credit calendar and consecutive success history",
         "original abandoned topup promotion payload compaction and preserved identity",
         "separate paid and promotional reporting",
         "stale quote denial and admitted policy immutability",
