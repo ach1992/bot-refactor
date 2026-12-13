@@ -1587,6 +1587,35 @@ def main():
                 h,pid=draft(order,'anchor-observed-unknown',100)
                 sql(f"UPDATE discounts SET is_active=0 WHERE id={rule}")
                 cases.append(mode+'_verified_topup_original_credit_continuity_and_reconsent')
+
+                # Explicit verified reset routes are part of the same exact
+                # subscription history, not unrelated customer activity.
+                subject=dict(kind='subject_activity',identity='reference',
+                    value=dict(kind='activity',metrics=['success_manual_renew'],break_metrics=['success_auto_renew'],
+                               measure='streak',operator='at_least',value=1))
+                name=mode+'-same-reference-reset'
+                cfg=json.dumps(dict(routes=['renew'],stack=False,scope=dict(plans=[7]),subject_conditions=subject))
+                sql(f"INSERT INTO discounts(hash_id,rule_mode,title,rule_config,type,amount,expire_date,expire_count,can_use,priority) VALUES ('{name}','campaign','{name}','{cfg}','amount',10,0,20,-1,1000)")
+                rule=int(sql(f"SELECT id FROM discounts WHERE hash_id='{name}'"))
+                def auto_complete(oid):
+                    target=native(oid)
+                    target['expire']=int(time.time())+7200
+                    target['data_limit']=1000;target['used_traffic']=333;target['status']='active'
+                    sql(f"UPDATE orders_list SET autoRenew='on',auto_renew_since_us=TIMESTAMPDIFF(MICROSECOND,'1970-01-01',UTC_TIMESTAMP(6)),auto_renew_start_known=1 WHERE id={oid}")
+                    r=php(mode,'auto',order=oid);assert r['status']=='funded',r
+                    for stage in ('progressed','applied','completed'):step(mode,r['id'],stage)
+                anchor_price(order,90)
+                anchor_price(other,100)
+                auto_complete(other)
+                anchor_price(order,90)
+                auto_complete(order)
+                anchor_price(order,100)
+                h,_=draft(order,'manual-after-reset',100);complete(h)
+                anchor_price(order,90)
+                h,_=draft(order,'manual-requalified',90);op=complete(h)
+                assert sql(f"SELECT state FROM discount_redemptions WHERE service_operation_id={op} AND discount_id={rule}")=='consumed'
+                sql(f"UPDATE discounts SET is_active=0 WHERE id={rule}")
+                cases.append(mode+'_same_reference_explicit_route_reset_and_requalification')
             def commercial_condition_cases(mode):
                 buy=issue(mode,'subject-rule-buy');fund(mode,buy)
                 for stage in ('applied','completed'):step(mode,buy,stage)
