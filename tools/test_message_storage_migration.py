@@ -674,10 +674,11 @@ def real_lifecycle(prior):
         # The previous source's mandatory writer slots do not exist in the
         # new schema. Preserve every surviving value across this distinct
         # retirement before restoring the complete current schema.
-        original_columns={t:owned.surviving_table_columns(w,env,source,t,{c}) for t,c in (('users','refcode'),('orders_list','transid'))}
-        def surviving_order_user_facts(database):
+        original_columns={t:owned.surviving_table_columns(w,env,source,t,retired)
+            for t,retired in (('users',{'refcode'}),('orders_list',{'transid'}),('service_operations',set()))}
+        def surviving_original_facts(database):
             return {t:table_facts(database,t,c) for t,c in original_columns.items()}
-        old_user_order=surviving_order_user_facts(source)
+        old_surviving_facts=surviving_original_facts(source)
         receipt_applied=receipt_cli('apply',receipt_plan['plan_sha256'])
         assert receipt_applied['stats']==receipt_plan['stats']
         assert table_facts(source,'pays',pay_columns)==original_pays
@@ -686,7 +687,7 @@ def real_lifecycle(prior):
         assert original_receipts.keys()==converted_receipts.keys()
         assert {i for i in original_receipts if original_receipts[i]!=converted_receipts[i]}=={str(first),str(late)}
         for statement in retire_legacy():ddl(statement)
-        assert surviving_order_user_facts(source)==old_user_order
+        assert surviving_original_facts(source)==old_surviving_facts
         surviving_other=[(t,c) for t,c in other if t not in ('users','orders_list','pays')]
         assert protected_checksums(w,env,source,('payment_attempts','users','orders_list','pays'))==surviving_other
         assert counters(source)==original_counters
@@ -694,8 +695,9 @@ def real_lifecycle(prior):
         # evidence. Qualify the actual current adjacent schema before the
         # current-runtime replay, without copying its DDL into the fixture.
         migrated_consent=owned.apply_and_verify_renewal_consent_migration(w,env,source)
-        assert surviving_order_user_facts(source)==old_user_order
-        assert protected_checksums(w,env,source,('payment_attempts','users','orders_list','pays'))==surviving_other
+        assert surviving_original_facts(source)==old_surviving_facts
+        surviving_other=[(t,c) for t,c in surviving_other if t!='service_operations']
+        assert protected_checksums(w,env,source,('payment_attempts','users','orders_list','pays','service_operations'))==surviving_other
         assert counters(source)==original_counters
         canonical_tables=owned.current_schema_tables()
         # The restored database is disposable and owned by this fixture.
@@ -722,10 +724,11 @@ def real_lifecycle(prior):
             restore_database(w,env,restored,backup)
             assert message_snapshot(w,env,restored)==expected
             assert payment_attempt_facts(restored)==original_attempts
-            assert protected_checksums(w,env,restored,('payment_attempts','users','orders_list','pays'))==surviving_other
-            assert surviving_order_user_facts(restored)==old_user_order
+            assert protected_checksums(w,env,restored,('payment_attempts','users','orders_list','pays','service_operations'))==surviving_other
+            assert surviving_original_facts(restored)==old_surviving_facts
             if expected_consent is not None:
                 assert owned.renewal_consent_values(w,env,restored)==expected_consent
+                assert sql("SELECT COUNT(*) FROM service_operations WHERE successful_at_us IS NOT NULL",restored)=='0'
             assert table_facts(restored,'pays',pay_columns)==original_pays
             assert receipt_bodies(restored)==expected_receipts
             assert receipt_targets(root,restored)==original_targets

@@ -23,6 +23,10 @@ case 'credited_activity_fixture':
         $z=$connection->prepare('SET time_zone=?');$zone=$spec['tz'];
         $z->bind_param('s',$zone);$z->execute();$z->close();
     }
+    if (!empty($spec['collation'])) {
+        $z=$connection->prepare('SET collation_connection=?');$collation=$spec['collation'];
+        $z->bind_param('s',$collation);$z->execute();$z->close();
+    }
     foreach ($spec['definitions'] as $definition) {
         $facts=[];
         achbotAudienceVisit($connection,$definition,$now,[],static function(array $page)use(&$facts):bool {
@@ -153,9 +157,9 @@ case 'credited_activity_fixture':
             return dict(kind='activity',metrics=['credited_topup'],measure=measure,operator=operator,value=value,**extra)
         credit_time=int(sql(f"SELECT TIMESTAMPDIFF(SECOND,'1970-01-01 00:00:00',w.created_at) FROM wallet_entries w JOIN payment_attempts a ON a.wallet_credit_entry_id=w.id WHERE a.pay_row_id={pid}"))
         clock=max(int(time.time()),credit_time)
-        def facts(definitions,zone=None):
+        def facts(definitions,zone=None,collation=None):
             before=sql("CHECKSUM TABLE users,pays,payment_attempts,payment_transactions,wallet_entries,discount_redemptions")
-            result=run('credited_activity_fixture',definitions=definitions,users=[2001,2002],now=clock,tz=zone)['events']
+            result=run('credited_activity_fixture',definitions=definitions,users=[2001,2002],now=clock,tz=zone,collation=collation)['events']
             assert len(result)==1 and result[0][0]=='credited_activity',result
             assert sql("CHECKSUM TABLE users,pays,payment_attempts,payment_transactions,wallet_entries,discount_redemptions")==before
             return result[0][1]
@@ -189,7 +193,12 @@ case 'credited_activity_fixture':
         sql("INSERT INTO pays(hash_id,user_id,type,price,request_date,state) VALUES ('mixed-credit-buy-fixture',2001,'BUY_SUB',100,1700000000,'approved')")
         try:
             mixed=dict(credited('count',2),metrics=['buy','credited_topup'])
-            assert facts([mixed])==[[True,False]]
+            principal=credited('sum',100000)
+            mixed_last=dict(credited('last_time',credit_time),metrics=['buy','credited_topup'])
+            for collation in ('utf8mb4_general_ci','utf8mb4_unicode_ci','utf8mb4_bin'):
+                assert facts([mixed,principal,mixed_last],collation=collation)==[[True,False],[True,False],[True,None]]
+                reverse=dict(mixed,metrics=['credited_topup','buy'])
+                assert facts([reverse],collation=collation)==[[True,False]]
         finally:
             sql("DELETE FROM pays WHERE hash_id='mixed-credit-buy-fixture'")
         cases.append('verified recharge activity principal actual UTC instant and unknown original evidence')

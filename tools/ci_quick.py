@@ -149,6 +149,7 @@ SERVICE_REQUIRED_CASES = {
         'historical_prepaid_claim_no_adoption_or_new_effect',
         'automatic_renewal_without_historical_table',
         'subject_entitlement_native_units_unknown_unlimited_and_exact_percent',
+        'full_success_clock_atomic_replay',
         'commercial_quote_auto_wallet_sufficiency_native_oracle',
         'automatic_renewal_alias_single_charge_original_notice',
         'terminal_automatic_renewal_and_low_wallet_report_retention',
@@ -489,6 +490,7 @@ REQUIRED_SCENARIOS = {
         "toggle_owner_cas_and_transaction_rollback",
         "re_enable_new_interval_and_independent_reference",
         "ordinary_change_preserves_and_clear_ends_interval",
+        "service_success_clock_utc_and_rollback",
     ),
     "broadcast_composer": (
         "migration_rejects_conflict_and_preserves_admitted_unknown_history",

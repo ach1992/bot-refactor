@@ -239,6 +239,10 @@ def apply_current_adjacent_migration(work:Path,env:dict,dbname:str):
     """Advance a disposable predecessor fixture using the declared release-owned transition."""
     import json
     assert (work/'.achbot-access-db').is_file() and (work/'mysql.sock').is_socket()
+    # Compare original service bytes across the additive completion-clock
+    # migration. A checksum across different DDL is not a data proof.
+    columns=surviving_table_columns(work,env,dbname,'service_operations',set())
+    services=table_value_projection(work,env,dbname,'service_operations',columns)
     transition=json.loads((ROOT/'update/transition.json').read_text())
     migration=transition['migration']
     assert migration == 'update/migration.php', transition
@@ -255,6 +259,8 @@ echo 'PASS';
     result=subprocess.run(['php','-r',code,str(work/'mysql.sock'),dbname,str(ROOT/migration)],
         env=env,capture_output=True,text=True,timeout=60)
     assert result.returncode==0 and result.stdout=='PASS' and not result.stderr,(result.stdout,result.stderr)
+    assert table_value_projection(work,env,dbname,'service_operations',columns)==services
+    assert sql_command(work,env,'SELECT COUNT(*) FROM service_operations WHERE successful_at_us IS NOT NULL',dbname).strip()=='0'
 
 def sql_command(work:Path,env:dict,sql:str,dbname=None):
     # Older MariaDB clients may default to utf8mb3 despite a utf8mb4 schema.

@@ -160,13 +160,13 @@ def main():
                 return owned.table_value_projection(w,env,database,table,columns)
             def original_columns(database,retired):
                 return {t:owned.surviving_table_columns(w,env,database,t,c) for t,c in retired.items()}
-            stable_columns=original_columns(db,{'pays':{'admins_messages'},'users':{'refcode'},'orders_list':{'transid'}})
+            stable_columns=original_columns(db,{'pays':{'admins_messages'},'users':{'refcode'},'orders_list':{'transid'},'service_operations':set()})
             def stable_facts(database):
                 return {t:table_facts(database,t,c) for t,c in stable_columns.items()}
             def consent_facts(database):
                 return owned.renewal_consent_values(w,env,database)
             def other_checks(database):
-                remaining=[t for t in sql('SHOW TABLES',database).splitlines() if t not in ('pays','users','orders_list')]
+                remaining=[t for t in sql('SHOW TABLES',database).splitlines() if t not in ('pays','users','orders_list','service_operations')]
                 return [(name.split('.')[-1],value) for name,value in
                     (line.split('\t',1) for line in sql('CHECKSUM TABLE '+','.join(remaining),database).splitlines())]
             def performance(root,database):

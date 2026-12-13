@@ -962,6 +962,7 @@ CREATE TABLE `service_operations` (
   `resolved_at` datetime(6) DEFAULT NULL,
   `refund_entry_id` bigint(20) unsigned DEFAULT NULL,
   `cancelled_count` int(10) unsigned NOT NULL DEFAULT 0,
+  `successful_at_us` bigint(20) unsigned DEFAULT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_service_command` (`command_kind`,`command_ref`),
   UNIQUE KEY `uq_service_debit` (`debit_entry_id`),
@@ -978,7 +979,8 @@ CREATE TABLE `service_operations` (
   CONSTRAINT `ck_service_stage` CHECK (`stage` in ('awaiting_funds','funded','prepared','dispatching','applied','completed','cancelled')),
   CONSTRAINT `ck_service_unfunded` CHECK (`stage` <> 'awaiting_funds' or `debit_entry_id` is null and `reserved_count` = 0),
   CONSTRAINT `ck_service_funded` CHECK (`stage` not in ('funded','prepared','dispatching','applied','completed') or `price_toman` = 0 and `debit_entry_id` is null or `price_toman` > 0 and `debit_entry_id` is not null),
-  CONSTRAINT `ck_service_resolution` CHECK (`resolution_kind` is null and `resolved_by` is null and `resolved_at` is null and `refund_entry_id` is null and `cancelled_count` = 0 or `resolution_kind` in ('closed','refunded') and `resolved_by` > 0 and `resolved_at` is not null and `stage` in ('completed','cancelled') and `next_attempt_at` is null and (`resolution_kind` = 'refunded' or `refund_entry_id` is null and `cancelled_count` = 0) and (`kind` <> 'BUY' or `resolution_kind` = 'refunded'))
+  CONSTRAINT `ck_service_resolution` CHECK (`resolution_kind` is null and `resolved_by` is null and `resolved_at` is null and `refund_entry_id` is null and `cancelled_count` = 0 or `resolution_kind` in ('closed','refunded') and `resolved_by` > 0 and `resolved_at` is not null and `stage` in ('completed','cancelled') and `next_attempt_at` is null and (`resolution_kind` = 'refunded' or `refund_entry_id` is null and `cancelled_count` = 0) and (`kind` <> 'BUY' or `resolution_kind` = 'refunded')),
+  CONSTRAINT `ck_service_success_at` CHECK (`successful_at_us` is null or `successful_at_us` > 0 and `stage` = 'completed' and `resolution_kind` is null and `refund_entry_id` is null and `cancelled_count` = 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;

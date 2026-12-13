@@ -168,7 +168,13 @@ stable ID, unique original command namespace/reference (Telegram update,
 scheduled cycle), user, kind, fixed quote
 (price, quantity/plan, units, provider/panel/account identity, policy snapshot),
 funding/debit reference, stage, due-at/attempt metadata, and last classified
-failure. A mutable menu is not the quote authority. New orders are BUY, RENEW,
+failure. A full verified completion commits the original UTC epoch microsecond
+timestamp `successful_at_us` with local effects and final stage, independently
+of later Telegram acknowledgement. Replay never changes it. A partially
+retained BUY after resolution is not full success, and previous operations
+without an original clock retain NULL rather than an invented timestamp.
+Existing reporting windows and historical evidence keep their own semantics.
+A mutable menu is not the quote authority. New orders are BUY, RENEW,
 ADD_VOLUME, ADD_TIME. RENEW operates on an existing local PasarGuard
 subscription; Marzban-only external RENEW_SCONFIG is retired.
 A recurring renewal has one unique account/cycle command; no separate debit

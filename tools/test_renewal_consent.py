@@ -22,6 +22,19 @@ try {
         $m=require $root.'/update/migration.php';
         $out=$m['inspect']($db);
         if (!empty($s['apply'])) {$m['apply']($db);$out=[$out,$m['inspect']($db)];}
+    } elseif ($s['op']==='service_advance') {
+        // Exercise the actual shared SQL transition in this +05:30
+        // session without creating a second finalizer or Native effect.
+        require_once $root.'/src/Services/Execution.php';
+        $db->begin_transaction();
+        try {
+            $id=(int)$s['id'];
+            $row=achbotProviderRow($db,'SELECT stage FROM service_operations WHERE id=? FOR UPDATE','i',[$id]);
+            if ($row['stage']!=='applied') throw new RuntimeException('fixture_service_stage');
+            achbotServiceExecutionAdvanceLocked($db,$id,'completed');
+            $out=achbotProviderRow($db,'SELECT successful_at_us FROM service_operations WHERE id=?','i',[$id]);
+            if (!empty($s['rollback'])) $db->rollback();else $db->commit();
+        } catch(Throwable $e) {$db->rollback();throw $e;}
     } elseif ($s['op']==='fact') {
         $o=$s['row'];
         $out=[achbotRenewConsentCurrentFact($o),achbotRenewConsentContinuousFact($o,$s['from'],$s['now'])];
@@ -71,7 +84,16 @@ def verify():
         with owned.owned_database(old,databases=(DB,),seed_sql=owned.seed_at_revision('v0.18.3')) as (w,env):
             call,sql=fixture(w,env);seed(sql)
             original=sql('SELECT * FROM orders_list ORDER BY id')
-            checksum=sql('CHECKSUM TABLE users,pays,wallet_entries,service_operations')
+            # A migrated historical completed service is not assigned a
+            # fictitious completion time. Preserve every original field.
+            payload=json.dumps({'request':{'order_id':0,'server_id':2}},separators=(',',':'))
+            import hashlib
+            digest=hashlib.sha256(payload.encode()).hexdigest()
+            for stage in ('completed','cancelled'):
+                sql(f"INSERT INTO service_operations(command_kind,command_ref,user_row_id,userid,kind,quote_payload,quote_sha256,price_toman,stage,created_at,updated_at) VALUES ('checkout','old-{stage}',1,1001,'BUY','{payload}','{digest}',0,'{stage}','2025-01-01','2025-01-02')")
+            service_columns=owned.surviving_table_columns(w,env,DB,'service_operations',set())
+            original_services=owned.table_value_projection(w,env,DB,'service_operations',service_columns)
+            checksum=sql('CHECKSUM TABLE users,pays,wallet_entries')
             before=int(sql('SELECT '+CLOCK))
             assert call('migration',apply=True)==['before','after']
             after=int(sql('SELECT '+CLOCK))
@@ -82,15 +104,33 @@ def verify():
                 assert state(sql,id)['auto_renew_since_us'] is None
             migrated=sql('SELECT * FROM orders_list ORDER BY id')
             assert ['\t'.join(row.split('\t')[:-2]) for row in migrated.splitlines()]==original.splitlines()
-            assert sql('CHECKSUM TABLE users,pays,wallet_entries,service_operations')==checksum
+            assert sql('CHECKSUM TABLE users,pays,wallet_entries')==checksum
+            assert owned.table_value_projection(w,env,DB,'service_operations',service_columns)==original_services
+            assert sql('SELECT COUNT(*) FROM service_operations WHERE successful_at_us IS NULL')=='2'
             assert call('fact',row=state(sql,91),**{'from':baseline-1,'now':after})==[True,None]
             assert call('fact',row=state(sql,91),**{'from':baseline,'now':after})==[True,True]
-            ddl=owned.normalized_create_table(sql('SHOW CREATE TABLE orders_list').split('\t',1)[1])
+            ddl={table:owned.normalized_create_table(sql('SHOW CREATE TABLE '+table).split('\t',1)[1])
+                for table in ('orders_list','service_operations')}
     with owned.owned_database(databases=(DB,)) as (w,env):
         call,sql=fixture(w,env);seed(sql)
         assert call('migration')=='after'
-        assert owned.normalized_create_table(sql('SHOW CREATE TABLE orders_list').split('\t',1)[1])==ddl
+        assert {table:owned.normalized_create_table(sql('SHOW CREATE TABLE '+table).split('\t',1)[1])
+            for table in ddl}==ddl
         cases.append('migration_observed_baseline_and_fresh_schema')
+        # The full-success clock is written only with completed stage;
+        # compare UTC under a non-UTC SQL session and force rollback.
+        sql(f"INSERT INTO service_operations(id,command_kind,command_ref,user_row_id,userid,kind,quote_payload,quote_sha256,price_toman,stage,created_at,updated_at) VALUES (991,'checkout','clock-fixture',1,1001,'BUY','{payload}','{digest}',0,'applied','2025-01-01','2025-01-02')")
+        low=int(sql('SELECT '+CLOCK))
+        rolled=call('service_advance',id=991,rollback=True)['successful_at_us']
+        assert low<=int(rolled)<=int(sql('SELECT '+CLOCK))
+        assert sql("SELECT CONCAT(stage,':',IFNULL(successful_at_us,'NULL')) FROM service_operations WHERE id=991")=='applied:NULL'
+        low=int(sql('SELECT '+CLOCK))
+        success=int(call('service_advance',id=991)['successful_at_us'])
+        assert low<=success<=int(sql('SELECT '+CLOCK))
+        assert sql("SELECT CONCAT(stage,':',successful_at_us) FROM service_operations WHERE id=991")==f'completed:{success}'
+        assert 'error' in call('service_advance',id=991)
+        assert int(sql('SELECT successful_at_us FROM service_operations WHERE id=991'))==success
+        cases.append('service_success_clock_utc_and_rollback')
         def fact(row,anchor,now=200):return call('fact',row=row,**{'from':anchor,'now':now})
         known=dict(status=1,autoRenew='on',auto_renew_since_us=100,auto_renew_start_known=1)
         assert fact(known,99)==[True,False]

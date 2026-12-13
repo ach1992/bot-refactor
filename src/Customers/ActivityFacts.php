@@ -190,7 +190,11 @@ function achbotAudienceActivityFacts(mysqli $db,array $node,int $now,array $uids
         $server=isset($scope['servers'])?$source['server']:'NULL';
         $plan=isset($scope['plans'])?$source['plan']:'NULL';
         $quantity=$measure==='quantity'?$source['quantity']:'NULL';
-        $evidence=$source['evidence']??'NULL';
+        // The shared UNION contains JSON text from proven-credit sources
+        // and NULL from ordinary service history. Give both the same
+        // explicit charset/collation, independent of session defaults and
+        // MariaDB's version-specific JSON expression coercibility.
+        $evidence="CAST(".($source['evidence']??'NULL')." AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_bin";
         $sql[]='(SELECT '.$source['owner'].' AS uid,'.$date.' AS ts,'.
             $server.' AS server_id,'.$plan.' AS plan_id,'.$category.' AS category_id,'.
             $source['amount'].' AS amount,'.$quantity.' AS quantity,'.$evidence.' AS evidence FROM '.$source['from'].

@@ -1919,6 +1919,10 @@ def main():
                 review(confirm)
                 review(confirm)
                 assert sql(f"SELECT CONCAT(stage,':',resolution_kind,':',cancelled_count) FROM service_operations WHERE id={op}")=='completed:refunded:2'
+                assert sql(f"SELECT IFNULL(successful_at_us,'NULL') FROM service_operations WHERE id={op}")=='NULL'
+                try:sql(f"UPDATE service_operations SET successful_at_us=1 WHERE id={op}")
+                except RuntimeError as error:assert 'ck_service_success_at' in str(error),error
+                else:raise AssertionError('partial resolution accepted a full-success clock')
                 assert int(sql('SELECT ucount FROM server_info WHERE id=2'))==cap+2
                 assert int(sql('SELECT wallet FROM users WHERE userid=1001'))==bal+66
                 assert posts()==n
@@ -2410,8 +2414,15 @@ def main():
                 assert finance()==before
                 cases.append(mode+'_bulk_lost_response_exact_ordinal')
                 # The last ordinal and completed state commit together.
+                clock="SELECT TIMESTAMPDIFF(MICROSECOND,'1970-01-01 00:00:00',UTC_TIMESTAMP(6))"
+                assert sql(f"SELECT IFNULL(successful_at_us,'NULL') FROM service_operations WHERE id={id}")=='NULL'
+                lower=int(sql(clock))
                 php(mode,'step',id=id,lost_ack=True)
+                upper=int(sql(clock))
+                completed_at=int(sql(f"SELECT successful_at_us FROM service_operations WHERE id={id}"))
+                assert lower<=completed_at<=upper
                 step(mode,id,'completed')
+                assert int(sql(f"SELECT successful_at_us FROM service_operations WHERE id={id}"))==completed_at
                 assert posts()==n+3 and finance()==before
                 assert sql(f"SELECT COUNT(*),SUM(o.amount),SUM(o.provider_effect_id=e.id) FROM service_effects e JOIN orders_list o ON o.id=e.order_id WHERE e.source_kind='service_operation' AND e.source_ref='{id}'")=='3\t100\t3'
                 assert sql(f"SELECT COUNT(*) FROM payment_delivery_intents WHERE service_operation_id={id} AND state='pending'")=='3'
@@ -2600,8 +2611,15 @@ DELIMITER ;
                     assert mutation(renewal).startswith('verified\t') and mutation(renewal).endswith('\t0')
                 finally:sql('DROP TRIGGER fixture_edit_delivery_fail')
                 reqs=len(requests)
-                retry(renewal);php(mode,'step',id=renewal,lost_ack=True)
+                assert sql(f"SELECT IFNULL(successful_at_us,'NULL') FROM service_operations WHERE id={renewal}")=='NULL'
+                retry(renewal);lower=int(sql(clock))
+                php(mode,'step',id=renewal,lost_ack=True)
+                upper=int(sql(clock))
+                renewal_success=int(sql(f"SELECT successful_at_us FROM service_operations WHERE id={renewal}"))
+                assert lower<=renewal_success<=upper
                 step(mode,renewal,'completed')
+                assert int(sql(f"SELECT successful_at_us FROM service_operations WHERE id={renewal}"))==renewal_success
+                cases.append(mode+'_full_success_clock_atomic_replay')
                 assert len(requests)==reqs and finance()==before
                 assert mutation(renewal).startswith('completed\t')
                 assert sql(f"SELECT CONCAT(provider_state,':',COALESCE(provider_mutation_key,'')) FROM service_effects WHERE id={effect}")=='linked:'

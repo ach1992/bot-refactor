@@ -25,6 +25,24 @@ function achbotServiceExecutionReason(Throwable $e): string {
         ?$reason:'service_local_execution_failed';
 }
 
+/** Both verified full-finalization paths commit one original success
+ * instant with the stage, final local evidence and durable report intents.
+ * Partial administrative resolution is owned separately and never calls
+ * this transition. UTC epoch microseconds match the consent fact clock. */
+function achbotServiceExecutionAdvanceLocked(mysqli $db,int $id,string $stage,?string $token=null,?string $claimStage=null): void {
+    $sql="UPDATE service_operations SET stage=?,next_attempt_at=IF(?='completed',NULL,NOW(6)),
+        successful_at_us=IF(?='completed',COALESCE(successful_at_us,
+            TIMESTAMPDIFF(MICROSECOND,'1970-01-01 00:00:00',UTC_TIMESTAMP(6))),successful_at_us),
+        claim_token=NULL,claim_until=NULL,failure_code=NULL,updated_at=NOW(6) WHERE id=?";
+    $types='sssi';$values=[$stage,$stage,$stage,$id];
+    if ($token!==null) {
+        $sql.=' AND claim_token=? AND stage=?';$types.='ss';array_push($values,$token,$claimStage);
+    }
+    $s=achbotProviderStatement($db,$sql,$types,$values);
+    $n=$s->affected_rows;$s->close();
+    if ($n!==1) throw new RuntimeException('service_worker_result_commit');
+}
+
 /** Run at most one prepared Native step. An adapter supplies local immutable
  * preparation, actual authenticated execution/readback and local result
  * persistence. Only this owner schedules the original funded operation.
@@ -72,9 +90,7 @@ function achbotServiceExecuteStep(mysqli $db,int $id,array $presentation=[],bool
                 achbotServiceReferralReserveLocked($db,$op,$quote);
                 achbotServiceStageCompletionReportsLocked($db,$op,$quote);
             }
-            $s=achbotProviderStatement($db,"UPDATE service_operations SET stage=?,next_attempt_at=IF(?=1,NULL,NOW(6)),
-                claim_token=NULL,claim_until=NULL,failure_code=NULL,updated_at=NOW(6) WHERE id=?",
-                'sii',[$stage,(int)$finalizing,$id]);$s->close();
+            achbotServiceExecutionAdvanceLocked($db,$id,$stage);
             if (!$db->commit()) throw new RuntimeException('service_worker_commit');
             return ['status'=>$stage];
         }
@@ -102,12 +118,8 @@ function achbotServiceExecuteStep(mysqli $db,int $id,array $presentation=[],bool
                 achbotServiceReferralReserveLocked($db,$current,$original);
                 achbotServiceStageCompletionReportsLocked($db,$current,$original);
             }
-            $s=achbotProviderStatement($db,"UPDATE service_operations SET stage=?,
-                next_attempt_at=IF(?='completed',NULL,NOW(6)),claim_token=NULL,claim_until=NULL,
-                failure_code=NULL,updated_at=NOW(6) WHERE id=? AND claim_token=? AND stage=?",
-                'ssiss',[$stage,$stage,$id,$token,$claimStage]);
-            $n=$s->affected_rows;$s->close();
-            if ($n!==1 || !$db->commit()) throw new RuntimeException('service_worker_result_commit');
+            achbotServiceExecutionAdvanceLocked($db,$id,$stage,$token,$claimStage);
+            if (!$db->commit()) throw new RuntimeException('service_worker_result_commit');
             return ['status'=>$done?$stage:'progressed'];
         }
         $reason=$result['reason']??'service_native_unconfirmed';
