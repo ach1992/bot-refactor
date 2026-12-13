@@ -1277,6 +1277,8 @@ return [
         'campaigns.copy_stage_confirm' => 'تأیید انتخاب مرحله‌ها',
         'campaigns.copy_stage_summary' => ['text'=>'انتخاب اولیه برای کپی: {included} مرحله منتقل شد؛ {omitted} مرحله منتقل نشد.','parameters'=>['included','omitted']],
         'campaigns.stage_reference_unresolved' => '⚠️ وابستگی به مرحله انتخاب‌نشده یا نامشخص؛ شرط را بازبینی کنید.',
+        'campaigns.stage_only_note' => 'فقط برنامه پیام‌ها تغییر می‌کند؛ شرایط تجاری، سهمیه و وضعیت پیشنهاد بدون تغییر می‌مانند.',
+        'campaigns.stage_dependency_review' => ['text'=>'⚠️ {count} مرحله به این مرحله وابسته است؛ تأثیر تغییر محتوا، مخاطبان و زمان را بازبینی کنید.','parameters'=>['count']],
         'campaigns.stage_remove_note' => 'این مرحله از برنامه آینده حذف می‌شود. وابستگی‌های زیر را قبل از تأیید اصلاح کنید.',
         'campaigns.stage_live_audience' => 'مخاطبان فعلی کمپین',
         'campaigns.stage_once' => 'ارسال یک‌بار در مرحله کمپین',

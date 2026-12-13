@@ -34,6 +34,16 @@ function achbotCampaignStageConditionLabel(?array $c,array $stages): array {
     foreach ($names as $key=>$label) $lines=array_map(static fn($line)=>str_replace($key,$label,$line),$lines);
     return $lines;
 }
+function achbotCampaignStageDependentLabels(string $key,array $stages): array {
+    $labels=[];
+    foreach ($stages as $i=>$other) if (in_array($key,achbotCampaignStageReferences($other['conditions']),true))
+        $labels[]=achbotCampaignStageLabel($other,$i);
+    return $labels;
+}
+function achbotCampaignStageDependencyReview(string $key,array $stages,bool $includeLabels=true): array {
+    $labels=achbotCampaignStageDependentLabels($key,$stages);
+    return $labels?[achbotMessage('payment.campaigns.stage_dependency_review',['count'=>count($labels)]),...($includeLabels?$labels:[])]:[];
+}
 function achbotCampaignStageRecordState(array $records,array $stage): ?string {
     $record=$records[$stage['key']]??null;
     return $record===null?null:$record['rule']['state'];
@@ -82,13 +92,19 @@ function achbotCampaignStageListView(mysqli $db,array $e,int $now): array {
         $blocks[]=Rich\paragraph(implode("\n",achbotCampaignStageConditionLabel($s['conditions'],$stages)));
         if ($n['screen']==='campaign_stage_remove') {
             $blocks[]=Rich\paragraph(achbotMessage('payment.campaigns.stage_remove_note'));
-            foreach ($stages as $j=>$other) if (in_array($s['key'],achbotCampaignStageReferences($other['conditions']),true))
-                $blocks[]=Rich\paragraph(achbotCampaignStageLabel($other,$j));
             if (!$terminal) $add(achbotMessage('payment.customer_groups.remove_confirm_button'),'stage_remove_confirm');
         } else {
             if ($record!==null) $blocks[]=Rich\paragraph(achbotAutomationStatusLabel($state));
             if (!$terminal) {$add(achbotMessage('broadcast.auto.edit_future'),'stage_edit');$add(achbotMessage('labels.delete'),'stage_remove');}
             $add(achbotMessage('payment.promotions.copy_to_draft'),'stage_copy');
+        }
+        if (!$terminal) {
+            $labels=achbotCampaignStageDependentLabels($s['key'],$stages);
+            $depPage=min($n['dep_page']??0,max(0,intdiv(count($labels)-1,10)));
+            foreach (achbotCampaignStageDependencyReview($s['key'],$stages,false) as $line) $blocks[]=Rich\paragraph($line);
+            foreach (array_slice($labels,$depPage*10,10) as $label) $blocks[]=Rich\paragraph($label);
+            if ($depPage>0) $add('‹ '.$depPage,'stage_dep_page_'.($depPage-1));
+            if (($depPage+1)*10<count($labels)) $add(($depPage+2).' ›','stage_dep_page_'.($depPage+1));
         }
     }
     $add(achbotMessage('legacy_buttons.back_button'),'stage_back');
@@ -130,6 +146,10 @@ function achbotCampaignStageListRoute(mysqli $db,array $cached,array $e,string $
             default=>['screen'=>'campaign_stage_list','page'=>0]};
     } elseif (in_array($screen,['campaign_stage_list','campaign_stage_reminder','campaign_stage_copy_select'],true) && preg_match('/^stage_page_([0-9]+)$/D',$action,$m)) {
         $e['guide']['page']=min((int)$m[1],max(0,intdiv(count($stages)-1,10)));
+    } elseif (in_array($screen,['campaign_stage_detail','campaign_stage_remove'],true) && isset($stages[$i]) &&
+        preg_match('/^stage_dep_page_([0-9]+)$/D',$action,$m)) {
+        $labels=achbotCampaignStageDependentLabels($stages[$i]['key'],$stages);
+        $e['guide']['dep_page']=min((int)$m[1],max(0,intdiv(count($labels)-1,10)));
     } elseif ($screen==='campaign_stage_list' && $action==='stage_add') {
         achbotCampaignStageOpen($cached,$e,achbotCampaignStageNew(),null,$now);return true;
     } elseif ($screen==='campaign_stage_list' && $action==='stage_reminder' && $stages) {
@@ -178,6 +198,8 @@ function achbotCampaignStageComposerView(mysqli $db,array $e,int $now): ?array {
         $blocks=achbotBroadcastWorkingSummary($db,$e['draft'],$now,null,achbotMessage('payment.campaigns.stage_once'));
         $blocks[]=Rich\paragraph(achbotCampaignStageTimingLabel($t).' — '.achbotMessage('admin_rich.broadcast_grace').': '.achbotAutomationDuration($t['grace_seconds']));
         $blocks[]=Rich\paragraph(implode("\n",achbotCampaignStageConditionLabel($s['conditions'],$e['campaign_parent']['draft']['stages']??[])));
+        foreach (achbotCampaignStageDependencyReview($s['key'],$e['campaign_parent']['draft']['stages']??[],false) as $line)
+            $blocks[]=Rich\paragraph($line);
         foreach (['title'=>achbotMessage('broadcast.composer.title'),'content'=>achbotMessage('broadcast.composer.content'),'audience'=>achbotMessage('broadcast.composer.audience'),'purpose'=>achbotMessage('broadcast.composer.purpose')] as $a=>$label) $add($label,$a);
         $add(achbotMessage('payment.customer_groups.conditions'),'stage_conditions');
         $add(achbotMessage('broadcast.composer.schedule'),'stage_schedule');
@@ -270,9 +292,14 @@ function achbotCampaignStagePreviewSections(mysqli $db,array $plan,array $draft,
             Rich\label('audience').': '.achbotBroadcastWorkingGroup($db,$s['message']['group'],$now),
             isset($counts[$s['key']])?achbotMessage('payment.campaigns.stage_estimate',['count'=>number_format($counts[$s['key']])]):achbotMessage('payment.campaigns.stage_count_pending'),
             ...achbotCampaignStageConditionLabel($s['conditions'],$stages)];
+        if (!$item['terminal']) array_push($lines,...achbotCampaignStageDependencyReview($s['key'],$stages));
         if (!$item['terminal'] && $time['after_end']) $lines[]=achbotMessage('payment.campaigns.stage_expired_offer_warning');
         if (!$item['terminal'] && $time['elapsed']) $lines[]=achbotMessage('payment.promotions.copy_past_schedule');
         $sections[]=['heading'=>achbotCampaignStageLabel($s,$item['position']),'lines'=>$lines];
+    }
+    foreach ($plan['removals'] as $record) {
+        $sections[]=['heading'=>achbotCampaignStageLabel($record['stage'],(int)$record['rule']['campaign_stage_position']),
+            'lines'=>[achbotMessage('payment.campaigns.stage_remove_note')]];
     }
     return $sections;
 }

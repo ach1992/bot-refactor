@@ -17,6 +17,7 @@ $root=$argv[1];$db=new mysqli('localhost','root','',$argv[3],0,$argv[2]);
 $db->set_charset('utf8mb4');$db->query("SET time_zone='+00:00'");
 require_once $root.'/src/Broadcast/CampaignStages.php';
 require_once $root.'/messages/loader.php';
+require_once $root.'/src/Broadcast/HistoryCleanup.php';
 $s=json_decode($argv[4],true,512,JSON_THROW_ON_ERROR);
 if (($s['zone']??null)==='non_utc') $db->query("SET time_zone='+05:30'");
 $now=$s['now']??1700000000;$actor=$s['actor']??9001;$id=$s['id']??null;
@@ -47,6 +48,18 @@ try {
         'slice'=>achbotAutomationSlice($db,9001,$now),
         'probe'=>tx($db,fn()=>achbotAudienceRichFactRead($db,$s['node'],$now,$s['uids'],true)),
         'cleanup_dependencies'=>achbotCampaignStageCleanupDependencies($db,$s['jobs']),
+        'cleanup_preview'=>achbotBroadcastCleanupPreview($db,$actor,9001,$s['mode'],'j'.$id),
+        'cleanup_confirm'=>achbotBroadcastCleanupConfirm($db,$actor,9001,$s['mode'],'j'.$id,$s['token']),
+        'cleanup_slice'=>achbotBroadcastCleanupSlice($db,9001,100),
+        'cancel'=>tx($db,fn()=>achbotBroadcastCancelLocked($db,$actor,9001,$id)),
+        'resolve_ack'=>(function() use($db,$id,$s) {
+            $r=achbotProviderRow($db,'SELECT user_row_id FROM broadcast_recipients WHERE broadcast_id=? AND userid=?','ii',[$id,$s['uid']]);
+            achbotBroadcastResolveRecipient($db,$id,(int)$r['user_row_id'],$s['uid'],'acknowledged',null,987654);return true;
+        })(),
+        'review'=>achbotAutomationReviewFacts($db,$actor,9001,$id,$now,false),
+        'reapprove'=>tx($db,function() use($db,$actor,$id,$now,$s) {
+            achbotAutomationReapproveLocked($db,$actor,9001,$id,$s['token'],$now);return true;
+        }),
         'stage_state'=>tx($db,function() use($db,$actor,$id,$now,$s) {
             $r=achbotProviderRow($db,'SELECT revision FROM broadcast_automations WHERE id=?','i',[$id]);
             achbotAutomationStateLocked($db,$actor,9001,$id,$r['revision'],$s['action'],$now);return true;
@@ -268,6 +281,72 @@ def verify_campaign_stages():
         copied=call('copy',id=c3,now=t3+61)
         assert copied['stages'][1]['conditions']['conditions'][1]['stage']==copied['stages'][0]['key']
         cases.append('campaign_stage_completion_since_actual_ack_and_current_capacity')
+        # Cancellation does not settle an in-flight recipient. Use the native
+        # cancellation and resolution owners; only the actual ACK can qualify.
+        t4=t3+1000
+        initial=stage('Cancelled in flight')
+        follow=stage('Wait for actual result',value=10,previous=initial['key'])
+        removed=stage('Removed future stage',value=300)
+        d=campaign([initial,follow,removed],title='Cancellation and removal fixture',start=t4,end=t4+600)
+        key=save(d);c4=apply(key,preview(key,now=t4-30),now=t4-30)
+        assert isinstance(c4,int),c4
+        ir,fr,rr=[rule(c4,x) for x in (initial,follow,removed)]
+        assert call('stage_state',id=ir,action='pause',now=t4-20) is True
+        review=call('review',id=ir,now=t4-19)
+        assert len(review['campaign_stages'])==3,review
+        assert call('stage_state',id=fr,action='pause',now=t4-18) is True
+        assert call('reapprove',id=ir,token=review['token'],now=t4-17).get('error')=='automation_preview_stale'
+        review=call('review',id=ir,now=t4-16)
+        assert call('reapprove',id=ir,token=review['token'],now=t4-15) is True
+        assert call('stage_state',id=fr,action='resume',now=t4-14) is True
+        edited=call('edit',id=c4,now=t4-13)
+        edited['stages']=[x for x in edited['stages'] if x['key']!=removed['key']]
+        key=save(edited);assert apply(key,preview(key,'apply',t4-12),'apply',t4-12)==c4
+        assert state(rr)=='ended:stage_removed:0:0',state(rr)
+        assert call('stage_state',id=rr,action='archive',now=t4-11) is True
+        assert state(rr)=='archived:stage_removed:0:0',state(rr)
+        assert len(call('copy',id=c4,now=t4-10)['stages'])==2
+        assert call('slice',now=t4) is True
+        j=occurrence(ir)
+        sql(f"UPDATE broadcast_recipients SET delivery_state='sending',attempted_at=FROM_UNIXTIME({t4}) WHERE broadcast_id={j} AND userid=1001")
+        assert call('cancel',id=j,now=t4+1) is True
+        assert call('slice',now=t4+10) is True
+        assert occurrence(fr) is None and state(fr)==f'active:stage_waiting_prerequisite:{t4+70}:0'
+        assert call('resolve_ack',id=j,uid=1001) is True
+        assert call('slice',now=t4+70) is True
+        assert recipients(occurrence(fr))==['1001']
+        cases.append('campaign_stage_cancel_in_flight_actual_ack_review_and_archived_removal')
+        # A supported cleanup can remove evidence; stage admission must use
+        # what is retained, not fabricate delivery or silently retain history.
+        t5=t4+1000
+        initial=stage('History source')
+        smart=stage('Smart retained evidence',value=60,previous=initial['key'])
+        deep=stage('Deep unknown evidence',value=120,previous=initial['key'])
+        d=campaign([initial,smart,deep],title='Retention fixture',start=t5,end=t5+600)
+        key=save(d);c5=apply(key,preview(key,now=t5-30),now=t5-30)
+        assert isinstance(c5,int),c5
+        ir,sr,dr=[rule(c5,x) for x in (initial,smart,deep)]
+        assert call('slice',now=t5) is True
+        j=occurrence(ir)
+        sql(f"""UPDATE broadcast_recipients SET delivery_state='skipped',attempted_at=FROM_UNIXTIME({t5}),resolved_at=FROM_UNIXTIME({t5}) WHERE broadcast_id={j} AND userid<>1001;
+            UPDATE broadcast_recipients SET delivery_state='sending',attempted_at=FROM_UNIXTIME({t5}) WHERE broadcast_id={j} AND userid=1001;
+            UPDATE send_list SET state=2 WHERE id={j}""")
+        assert call('resolve_ack',id=j,uid=1001) is True
+        sql(f"UPDATE send_list SET state=3 WHERE id={j}")
+        deps=call('cleanup_dependencies',jobs=[j]);assert {x['id'] for x in deps}=={sr,dr},deps
+        for mode,due,target,expected in [(1,t5+60,sr,['1001']),(2,t5+120,dr,[])]:
+            p=call('cleanup_preview',id=j,mode=mode)
+            assert p and p['jobs'],p
+            assert call('cleanup_confirm',id=j,mode=mode,token=p['token'])['status']=='queued'
+            for i in range(10):
+                if not call('cleanup_slice'):break
+            assert sql(f"SELECT state FROM broadcast_history_cleanup WHERE broadcast_id={j} ORDER BY id DESC LIMIT 1")=='done'
+            assert call('slice',now=due) is True
+            occ=occurrence(target);assert recipients(occ)==expected
+            snap=json.loads(sql(f'SELECT audience_snapshot FROM send_list WHERE id={occ}'))
+            assert snap['observations']['unknown']==(5 if mode==1 else 6),snap
+        cases.append('campaign_stage_smart_deep_cleanup_retained_ack_and_unknown')
+
     cases.extend(verify_campaign_stage_routes())
     return cases
 
@@ -306,7 +385,11 @@ def verify_campaign_stage_routes():
         r=tap(r,'back','stage_schedule','stage_anchor_start','stage_offset_after','stage_unit_hour')
         r=run(text='24');r=tap(r,'back','stage_conditions','conditions','add','stage_no_success','stage_ack_0','stage_metric_buy','stage_metrics_confirm','add','campaign_eligible','back','stage_conditions_apply')
         assert state()['campaign_stage']['timing']['value']==86400,state()
-        r=tap(r,'save','stage_back')
+        r=tap(r,'save','stage_open_0')
+        assert 'تأثیر تغییر محتوا' in json.dumps(r,ensure_ascii=False),r
+        r=tap(r,'stage_edit')
+        assert 'تأثیر تغییر محتوا' in json.dumps(r,ensure_ascii=False),r
+        r=tap(r,'back','stage_back','stage_back')
         assert business()==original
         stages=state()['draft']['stages'];assert len(stages)==2 and stages[1]['conditions']['conditions'][0]['stage']==stages[0]['key']
         assert stages[1]['conditions']['conditions'][2]['metrics']==['renew','volume','time']
@@ -331,6 +414,29 @@ def verify_campaign_stage_routes():
             for row in json.loads(ev[2]).get('inline_keyboard',[]) for b in row
             if b.get('callback_data','').startswith('broadcastAutoRule_'))==2,r
         assert business()==before
+        # Enter the existing stage editor from the actual rule detail after
+        # natural commercial expiry. The direct stage edit must not reopen,
+        # mutate or reactivate the financial offer.
+        sql(f'UPDATE discounts SET starts_at=UNIX_TIMESTAMP()-172800,ends_at=UNIX_TIMESTAMP()-86400 WHERE id={c}')
+        r=run(callback=f'promoStageTimeline_{c}_0')
+        rule_id=int(sql(f'SELECT id FROM broadcast_automations WHERE campaign_id={c} AND campaign_stage_position=1'))
+        r=run(callback=f'broadcastAutoRule_{rule_id}')
+        edit=next(b['callback_data'] for ev in r['events'] if ev[0] in ('send','edit') and ev[2]
+            for row in json.loads(ev[2]).get('inline_keyboard',[]) for b in row
+            if b.get('callback_data','').startswith('promoStageEdit_'))
+        offer=sql('CHECKSUM TABLE discounts')
+        r=run(callback=edit)
+        assert state()['draft']['stage_only'] is True,state()
+        r=tap(r,'stage_edit','stage_schedule','stage_anchor_end','stage_offset_after','stage_unit_day')
+        r=run(text='2');r=tap(r,'back','save','stage_back')
+        assert 'section_benefits' not in actions(r),r
+        r=tap(r,'preview')
+        assert 'confirm' in actions(r),r
+        r=tap(r,'confirm')
+        assert sql('CHECKSUM TABLE discounts')==offer
+        assert sql(f'SELECT start_at FROM broadcast_automations WHERE id={rule_id}')==sql(f'SELECT ends_at+172800 FROM discounts WHERE id={c}')
+        assert sql('SELECT COUNT(*) FROM broadcast_recipients')=='0'
+        before=business()
         r=run(callback=f'promoView_campaign_{c}')
         def copy_callback(r):
             return next(b['callback_data'] for ev in r['events'] if ev[0] in ('send','edit') and ev[2]

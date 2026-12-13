@@ -187,8 +187,11 @@ function achbotAutomationStateLocked(mysqli $db,int $actor,int $primary,int $id,
         achbotAutomationActor($db,(int)$rule['actor'],$primary,true)!==(int)$rule['actor_row_id']))
         throw new DomainException('automation_review_required');
     $due=in_array($next,['ended','archived'],true)?null:(int)$rule['next_due'];
-    achbotBroadcastQuery($db,'UPDATE broadcast_automations SET state=?,next_due=?,revision=?,reason=NULL,updated_at=UTC_TIMESTAMP(6) WHERE id=?',
-        [$next,$due,bin2hex(random_bytes(16)),$id]);
+    // Archiving a linked terminal stage must preserve its lifecycle reason,
+    // particularly removal from the current editable/copyable journey.
+    $reason=$next==='archived' && $campaign!==null?$rule['reason']:null;
+    achbotBroadcastQuery($db,'UPDATE broadcast_automations SET state=?,next_due=?,revision=?,reason=?,updated_at=UTC_TIMESTAMP(6) WHERE id=?',
+        [$next,$due,bin2hex(random_bytes(16)),$reason,$id]);
     if ($db->affected_rows!==1) throw new RuntimeException('automation_state_write');
 }
 /** Unknown business facts never create a false -> true episode. Keep a
@@ -387,9 +390,18 @@ function achbotAutomationReviewFacts(mysqli $db,int $actor,int $primary,int $id,
     if (!$current) throw new DomainException('automation_audience_changed');
     $template=achbotBroadcastConfirmToken($job,$current,$actor);
     $approval=substr(hash('sha256',achbotBroadcastSnapshotJson([$template,$owner,$config])),0,24);
-    $token=substr(hash('sha256',achbotBroadcastSnapshotJson([$id,$rule['revision'],$approval])),0,24);
+    $proof=[$id,$rule['revision'],$approval];
+    $stages=null;
+    if ($campaign!==null) {
+        $stages=achbotCampaignStageDrafts($db,(int)$campaign['id'],$locked);
+        $references=$current['stage_references'];
+        $related=array_values(array_filter($stages,static fn($s)=>in_array($s['key'],$references,true) ||
+            in_array($rule['campaign_stage_key'],achbotCampaignStageReferences($s['conditions']),true)));
+        $proof[]=array_map(static fn($s)=>[$s['key'],$s['revision']],$related);
+    }
+    $token=substr(hash('sha256',achbotBroadcastSnapshotJson($proof)),0,24);
     $count=$locked||$campaign!==null?null:achbotAudienceCountWhere($db,$current['definition'],$now,achbotBroadcastAudienceQuery($job['delivery_purpose'],$now));
-    return ['rule'=>$rule,'job'=>$job,'snapshot'=>$current,'config'=>$config,'token'=>$token,'approval'=>$approval,'owner'=>$owner,'count'=>$count];
+    return ['rule'=>$rule,'job'=>$job,'snapshot'=>$current,'config'=>$config,'token'=>$token,'approval'=>$approval,'owner'=>$owner,'count'=>$count,'campaign_stages'=>$stages];
 }
 function achbotAutomationReapproveLocked(mysqli $db,int $actor,int $primary,int $id,string $token,int $now): void {
     if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==1) throw new LogicException('automation_transaction_required');

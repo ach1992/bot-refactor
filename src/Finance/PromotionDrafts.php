@@ -217,6 +217,19 @@ function achbotPromotionDraftFacts(mysqli $db,array $row,int $actor,string $acti
         $referenceRevisions=$resolved['dependencies'];
         if (!$locked && $measure) $count=achbotAudienceCount($db,$resolved['definition'],$now);
         if (!$locked && $id!==null) $dependencies=achbotPromotionSegmentDependencies($db,$id,$now);
+    } elseif (!empty($draft['stage_only'])) {
+        // A linked message can still be edited after the offer expires
+        // naturally. Never revalidate or write unrelated commercial fields.
+        if ($mode!=='campaign' || $id===null || $action!=='apply') throw new DomainException('promotion_draft_action');
+        $current=achbotPromotionAdminRule($db,$id,$mode,$locked);
+        if (!$current || $current['archived_at']!==null || $current['ended_at']!==null ||
+            !hash_equals(achbotPromotionRuleRevision($current),$revision))
+            throw new DomainException('promotion_draft_target_changed');
+        $candidate=$current;$config=achbotPromotionRuleConfig($current,$now);
+        $remaining=(int)$current['expire_count'];
+        require_once __DIR__.'/../Broadcast/CampaignStages.php';
+        $stagePlan=achbotCampaignStagePlan($db,$draft,$candidate,$now,$locked,$measure);
+        if ($stagePlan===null) throw new DomainException('campaign_stage_stale');
     } else {
         if (!in_array($action,['apply','activate'],true) || ($action==='activate' && $mode==='coupon' && $id!==null) || ($mode==='coupon' && $id===null && $action!=='activate'))
             throw new InvalidArgumentException('promotion_draft_action');
@@ -292,7 +305,7 @@ function achbotPromotionDraftApplyLocked(mysqli $db,int $actor,int $primary,stri
     } else {
         $source=hash('sha256','promotion_draft_source:'.$key.':'.$row['revision']);
         $input=hash('sha256','promotion_draft_input:'.$key.':'.$row['revision']);
-        $id=achbotPromotionAdminSaveLocked($db,$actor,$primary,$draft,$now,$source,$input);
+        $id=!empty($draft['stage_only'])?$draft['id']:achbotPromotionAdminSaveLocked($db,$actor,$primary,$draft,$now,$source,$input);
         if ($action==='activate' && $draft['mode']!=='coupon') {
             $r=achbotPromotionAdminRule($db,$id,$draft['mode'],true);
             $preview=$r?achbotPromotionAdminPreview($db,$r,$now,true):null;

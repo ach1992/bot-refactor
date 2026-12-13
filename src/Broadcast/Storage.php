@@ -246,6 +246,16 @@ function achbotBroadcastClaimRecipient(mysqli $db,array $job,int $offset,int $ro
     }
 }
 
+/** Call under the dispatch parent lock for a definitive decision. A
+ * cancelled job may have unsent recipients but not an outstanding send. */
+function achbotBroadcastTerminalResultReady(mysqli $db,int $id,int $state,bool $locked): bool {
+    if (!in_array($state,[3,4],true)) return false;
+    $states=$state===3?['sending','pending','deferred']:['sending'];
+    foreach ($states as $deliveryState)
+        if (achbotProviderRow($db,"SELECT user_row_id FROM broadcast_recipients FORCE INDEX(idx_broadcast_delivery_state)
+            WHERE delivery_state=? AND broadcast_id=? LIMIT 1".($locked?' FOR UPDATE':''),'si',[$deliveryState,$id])) return false;
+    return true;
+}
 /** Cancel a single admitted dispatch without changing its rule or evidence. */
 function achbotBroadcastCancelLocked(mysqli $db,int $actor,int $primary,int $id): bool {
     if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==1 ||

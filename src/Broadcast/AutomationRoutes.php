@@ -60,8 +60,15 @@ function achbotAutomationSummaryBlocks(array $job,array $c,array $snapshot,?int 
     return $blocks;
 }
 function achbotAutomationApprovalBody(array $f): array {
-    return Rich\document([...achbotAutomationSummaryBlocks($f['job'],$f['config'],$f['snapshot'],$f['count']),
-        Rich\paragraph(achbotMessage('broadcast.auto.preview_note'))]);
+    $blocks=achbotAutomationSummaryBlocks($f['job'],$f['config'],$f['snapshot'],$f['count']);
+    if (isset($f['campaign_stages'])) {
+        require_once __DIR__.'/CampaignStageRoutes.php';
+        foreach ([...achbotCampaignStageConditionLabel($f['snapshot']['source']['conditions'],$f['campaign_stages']),
+            ...achbotCampaignStageDependencyReview($f['snapshot']['stage_key'],$f['campaign_stages'],false)] as $line)
+            $blocks[]=Rich\paragraph($line);
+    }
+    $blocks[]=Rich\paragraph(achbotMessage('broadcast.auto.preview_note'));
+    return Rich\document($blocks);
 }
 /** Reply to the exact private content ACK for inspection or approval.
  * Retire only the verified source controls after positive summary ACK. */
@@ -170,7 +177,8 @@ function achbotAutomationRuleView(mysqli $db,int $actor,?int $message,int $id,?i
     elseif (in_array($rule['state'],['paused','review'],true))
         $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.auto.review_resume'),'broadcastAutoReview_'.$id);
     if (in_array($rule['state'],['active','paused','review'],true)) {
-        if ($rule['campaign_id']===null) $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.auto.edit_future'),'broadcastAutoEdit_'.$id.'_'.$rule['revision']);
+        $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.auto.edit_future'),
+            ($rule['campaign_id']===null?'broadcastAutoEdit_':'promoStageEdit_').$id.'_'.$rule['revision']);
         $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.auto.end_rule'),'broadcastAutoA_e_'.$id.'_'.$rule['revision']);
     } elseif (in_array($rule['state'],['ended','finished'],true))
         $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.auto.archive_rule'),'broadcastAutoA_a_'.$id.'_'.$rule['revision']);

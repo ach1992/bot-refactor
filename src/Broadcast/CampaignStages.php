@@ -146,9 +146,9 @@ function achbotCampaignStageRecords(mysqli $db,int $campaign,bool $locked=false)
     }
     return $out;
 }
-function achbotCampaignStageDrafts(mysqli $db,int $campaign): array {
+function achbotCampaignStageDrafts(mysqli $db,int $campaign,bool $locked=false): array {
     return array_values(array_map(static fn($r)=>$r['stage'],
-        array_filter(achbotCampaignStageRecords($db,$campaign),static fn($r)=>$r['rule']['reason']!=='stage_removed')));
+        array_filter(achbotCampaignStageRecords($db,$campaign,$locked),static fn($r)=>$r['rule']['reason']!=='stage_removed')));
 }
 function achbotCampaignStageRemap(?array $node,array $keys): ?array {
     if ($node===null) return null;
@@ -270,7 +270,9 @@ function achbotCampaignStagePrerequisitesLocked(mysqli $db,int $campaign,array $
         $q=achbotBroadcastQuery($db,'SELECT id,state FROM send_list WHERE automation_id=? ORDER BY id FOR UPDATE',[(int)$rule['id']]);
         $rows=$q->fetch_all(MYSQLI_ASSOC);$q->free();
         if (count($rows)!==1 || !in_array((int)$rows[0]['state'],[3,4],true)) return null;
-        $result[$key]=(int)$rows[0]['id'];
+        $occurrence=(int)$rows[0]['id'];
+        if (!achbotBroadcastTerminalResultReady($db,$occurrence,(int)$rows[0]['state'],true)) return null;
+        $result[$key]=$occurrence;
     }
     return $result;
 }

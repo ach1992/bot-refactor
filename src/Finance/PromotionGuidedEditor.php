@@ -640,7 +640,7 @@ function achbotPromoGuideView(mysqli $db,array $e): array {
     }
     $fields=achbotPromotionEditorFields($d['mode'],in_array($d['mode'],['coupon','gift'],true) && $d['id']===null);
     if ($commercial && $d['id']===null) $fields['remaining']=achbotMessage('payment.campaigns.quota_total');
-    $sections=achbotPromoGuideSections($d);
+    $sections=!empty($d['stage_only'])?[]:achbotPromoGuideSections($d);
     $title=achbotMessage('payment.promotions.editor');
     if ($screen==='rich_fact') {
         [$title,$lines,$actions]=achbotRichConditionView($db,$n['rich'],time());
@@ -654,6 +654,7 @@ function achbotPromoGuideView(mysqli $db,array $e): array {
         $rich=[\AchBot\Presentation\AdminRich\heading($heading.' — '.($d['title']?:achbotMessage('payment.promotions.draft_untitled')),1),
             \AchBot\Presentation\AdminRich\paragraph(achbotMessage(($coupon||$campaign)&&$d['id']===null?($coupon?'payment.coupons.creation_status':'payment.campaigns.activation_status'):'payment.promotions.guide_draft_status')),
             \AchBot\Presentation\AdminRich\paragraph($title)];
+        if (!empty($d['stage_only'])) $rich[]=\AchBot\Presentation\AdminRich\paragraph(achbotMessage('payment.campaigns.stage_only_note'));
         if (!empty($d['copy_new'])) foreach (achbotPromotionCopyReviewLines($d,time()) as $line)
             $rich[]=\AchBot\Presentation\AdminRich\paragraph($line);
         if ($d['mode']!=='segment' && $d['id']!==null) {

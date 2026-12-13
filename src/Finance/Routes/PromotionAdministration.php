@@ -610,6 +610,22 @@ try {
             achbotPromotionInputInt($m[3]),$m[4]==='x'?null:achbotPromotionInputInt($m[4]),$m[5],
             achbotPromotionNavigation($promoEditor,$mode,achbotPromotionInputInt($m[2],1))),true);return;
     }
+    if ($promoCallback && preg_match('/^promoStageEdit_([1-9][0-9]*)_([a-f0-9]{32})$/D',$data,$m)) {
+        require_once __DIR__.'/../../Broadcast/ComposerRoutes.php';
+        $rule=achbotProviderRow($connection,"SELECT * FROM broadcast_automations WHERE id=? AND campaign_id IS NOT NULL AND state IN ('active','paused','review')",'i',[achbotPromotionInputInt($m[1],1)]);
+        if (!$rule || !hash_equals($rule['revision'],$m[2])) throw new DomainException('campaign_stage_stale');
+        $id=(int)$rule['campaign_id'];$parent=achbotPromotionAdminRule($connection,$id,'campaign');
+        if (!$parent || $parent['ended_at']!==null || $parent['archived_at']!==null)
+            throw new DomainException('promotion_editor_closed');
+        $draft=achbotPromotionAdminDraft($parent,'campaign',$promoNow,true);
+        $draft['stage_only']=true;$draft['stages']=achbotCampaignStageDrafts($connection,$id);
+        $i=array_search($rule['campaign_stage_key'],array_column($draft['stages'],'key'),true);
+        if ($i===false || $draft['stages'][$i]['revision']!==$rule['revision']) throw new DomainException('campaign_stage_stale');
+        $nav=achbotPromotionUserNavigation($userInfo,'campaign',$id)??achbotPromotionConfirmationNavigation('campaign',$id,null,null);
+        $e=achbotCommercialWorking($draft,null,$nav);
+        $e['guide']=['screen'=>'campaign_stage_detail','index'=>$i];
+        achbotCommercialShow($userInfo,$e,true,$promoNow);return;
+    }
     if ($promoCallback && preg_match('/^promoStageTimeline_([1-9][0-9]*)_([0-9]+)$/D',$data,$m)) {
         require_once __DIR__.'/../../Broadcast/ComposerRoutes.php';
         achbotPromotionEmit(achbotCampaignStageTimeline($connection,achbotPromotionInputInt($m[1],1),achbotPromotionInputInt($m[2]),$promoNow),true);return;

@@ -513,6 +513,8 @@ REQUIRED_SCENARIOS = {
         "campaign_stage_parent_pause_resume_end_and_no_late_replay",
         "campaign_stage_missing_end_is_draft_only",
         "campaign_stage_completion_since_actual_ack_and_current_capacity",
+        "campaign_stage_cancel_in_flight_actual_ack_review_and_archived_removal",
+        "campaign_stage_smart_deep_cleanup_retained_ack_and_unknown",
         "campaign_stage_native_composer_condition_tree_private_preview_and_atomic_confirm",
         "campaign_stage_copy_selection_review_and_stale_source",
         "oversized_broadcast_preview_exact_frozen_rows_purpose_revision_and_rollback",
