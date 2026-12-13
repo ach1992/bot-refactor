@@ -135,11 +135,14 @@ function achbotServiceFullSuccessFact(array $row): ?array {
         $raw=$row['successful_at_us'];
         $instant=$raw===null?null:filter_var($raw,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
         if ($instant===false) return null;
+        require_once __DIR__.'/../Services/SubjectFacts.php';
+        $subject=$row['kind']==='RENEW'?achbotServiceSubjectFacts($quote,(int)$row['userid']):null;
+        if ($subject!==null && ($instant===null || $subject['admitted_at_us']>$instant)) $subject=null;
         return ['operation_id'=>(int)$row['id'],'owner_row'=>(int)$row['user_row_id'],
             'userid'=>(int)$row['userid'],'kind'=>$row['kind'],'command_kind'=>$row['command_kind'],
             'order_id'=>$q['order_id'],'server_id'=>$q['server_id'],'plan_id'=>$q['plan_id'],
             'quantity'=>$q['quantity'],'net'=>$money['net'],'successful_at_us'=>$instant,
-            'target'=>$target];
+            'target'=>$target,'subject'=>$subject];
     } catch (DomainException|JsonException|RuntimeException $e) {return null;}
 }
 

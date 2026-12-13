@@ -125,3 +125,18 @@ admission, same-account aliases, one debit, low-wallet notice, original
 absolute target and retry, lost acknowledgements, local completion, durable
 delivery/report, and automatic-renewal refund/re-enable. Source CI does not
 establish real installed provider, payment, scheduler or Telegram acceptance.
+
+### Original renewal subject evidence
+
+Manual Wallet/receipt admission and automatic renewal share the provider's
+identity-pinned observation capability and physical session lease. First
+manual admission attempts one optional read before starting the financial
+transaction; existing issued/funded originals do not re-observe. Under
+the owner/order locks the proof must still match the same reference,
+Native incarnation, target and session lease. The original quote seals
+the normalized observation, UTC observation/admission instants and local
+continuous-consent evidence. A read failure or changed subject leaves
+optional evidence unknown without introducing a new ordinary-checkout
+restriction. A full-success history reader uses the original sealed
+observation and only exposes it as a successful fact after local finality.
+No plan-derived duration ratio or retrospective measurement is inferred.

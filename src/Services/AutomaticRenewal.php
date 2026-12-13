@@ -3,6 +3,7 @@ declare(strict_types=1);
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
 require_once __DIR__.'/Funding.php';
 require_once __DIR__.'/Ownership.php';
+require_once __DIR__.'/SubjectFacts.php';
 require_once __DIR__.'/../Panel/ServiceLifecycle.php';
 require_once __DIR__.'/../Purchase/AgentPricing.php';
 require_once __DIR__.'/../Finance/PromotionRules.php';
@@ -27,7 +28,7 @@ function achbotServiceAutoRenewAdmit(mysqli $db,int $orderId,int $userId,array $
         $sid=(int)$initial['server_id'];
         if (!achbotServerCommerceAvailable($db,$sid,false)) return ['status'=>'server_renewal_disabled'];
         $adapter=achbotProviderDefinition(achbotProviderType($db,$sid));
-        if (!isset($adapter['service_account_lock'],$adapter['service_auto_observe'],$adapter['service_auto_reserve']))
+        if (!isset($adapter['service_account_lock'],$adapter['service_subject_observe'],$adapter['service_auto_reserve']))
             return ['status'=>'ineligible'];
         $name=achbotPhysicalSessionLockName($db,($adapter['service_account_lock'])($db,$orderId));
         $held=achbotProviderRow($db,'SELECT GET_LOCK(?,0) AS acquired','s',[$name]);
@@ -41,7 +42,7 @@ function achbotServiceAutoRenewAdmit(mysqli $db,int $orderId,int $userId,array $
             return ['status'=>'already_claimed','id'=>(int)$old['id']];
         }
         // All Native I/O happens before locking the owner's money.
-        $live=($adapter['service_auto_observe'])($db,$orderId);
+        $live=($adapter['service_subject_observe'])($db,$orderId,$userId);
         if (!$live['success']) return ['status'=>($live['reason']??'')==='service_edit_account_busy'?'account_busy':'deferred',
             'reason'=>$live['reason']??'service_auto_observation_failed'];
         $thresholds=achbotAutoRenewThresholds($botState);
@@ -109,9 +110,11 @@ function achbotServiceAutoRenewAdmit(mysqli $db,int $orderId,int $userId,array $
         $local=achbotServiceLocalTargetLocked($db,$userId,$q,true);
         // A stale observation must never authorize a different account.
         if ($local['identity']!==$live['target'] ||
-            (int)(achbotProviderRow($db,'SELECT IS_USED_LOCK(?)=CONNECTION_ID() AS owned','s',[$lock])['owned']??0)!==1) {
+            !achbotServiceSubjectOwnsLease($db,$lock)) {
             $db->rollback();return ['status'=>'deferred','reason'=>'service_auto_target_changed'];
         }
+        $subject=achbotServiceSubjectEvidenceLocked($db,$userId,$q,$local['identity'],['lease'=>$lock,'live'=>$live]);
+        if ($subject!==null) $q['policy']['subject_evidence']=$subject;
         // Serialize against a concurrent cycle through the physical lease;
         // even if an earlier COMMIT reply was lost, never reissue/reprice.
         $old=achbotProviderRow($db,"SELECT id,userid FROM service_operations

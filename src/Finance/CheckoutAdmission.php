@@ -6,6 +6,7 @@ require_once __DIR__.'/PaymentLifecycle.php';
 require_once __DIR__.'/ReceiptHelpers.php';
 require_once __DIR__.'/../Plans/Addons.php';
 require_once __DIR__.'/../Services/Ownership.php';
+require_once __DIR__.'/../Services/SubjectFacts.php';
 require_once __DIR__.'/../Purchase/AgentPricing.php';
 require_once __DIR__.'/PromotionRules.php';
 require_once __DIR__.'/CheckoutPolicy.php';
@@ -655,7 +656,7 @@ function achbotCheckoutContinueAttemptLocked(mysqli $db,array $pay,array $attemp
 }
 /** First admission. No existing attempt, stale caller policy or supplied
  * operation identifier can authorize a new invoice. */
-function achbotCheckoutAdmitDraftLocked(mysqli $db,array $pay,string $method): ?int {
+function achbotCheckoutAdmitDraftLocked(mysqli $db,array $pay,string $method,?array $subject=null): ?int {
     $uid=(int)$pay['user_id'];$id=(int)$pay['id'];
     if (!achbotPayUxCurrentDraft($pay))
         throw new DomainException('checkout_draft_unavailable');
@@ -714,6 +715,11 @@ function achbotCheckoutAdmitDraftLocked(mysqli $db,array $pay,string $method): ?
         throw new DomainException('checkout_original_target_changed');
     require_once __DIR__.'/Discounts.php';
     $facts=achbotDiscountRevalidateLocked($db,$pay,$q);
+    if ($q['kind']==='RENEW' && ($subject['pay_id']??null)===$id &&
+        ($subject['hash']??null)===$pay['hash_id']) {
+        $proof=achbotServiceSubjectEvidenceLocked($db,$uid,$q,$target,$subject);
+        if ($proof!==null) $q['policy']['subject_evidence']=$proof;
+    }
     $operation=achbotServiceIssueLocked($db,$uid,'checkout',(string)$id,$q);
     require_once __DIR__.'/../Broadcast/Attribution.php';
     achbotAdAttributeLocked($db,$operation,$uid,time());
@@ -752,16 +758,34 @@ function achbotManualApprovalCallbackData(array $pay): string {
     return 'pa_'.$hash;
 }
 
-/** The actual customer wallet callback: exact owner and original invoice, no remote
- * calls, one debit and capacity reservation. Replaying the callback reads
- * the original funded command rather than executing old service handlers. */
+/** Resolve only a first, exact owner-bound renewal draft. A missing or
+ * ambiguous row and any existing original skip optional observation. */
+function achbotCheckoutSubjectObservation(mysqli $db,int $uid,string $hash,?int $payId=null): ?array {
+    $sql='SELECT * FROM pays WHERE hash_id=? AND user_id=?';
+    $types='si';$values=[$hash,$uid];
+    if ($payId!==null) {$sql.=' AND id=?';$types.='i';$values[]=$payId;}
+    $s=achbotProviderStatement($db,$sql.' LIMIT 2',$types,$values);
+    $rows=$s->get_result()->fetch_all(MYSQLI_ASSOC);$s->close();
+    if (count($rows)!==1) return null;
+    $p=$rows[0];$id=(int)$p['id'];
+    if ($p['type']!=='RENEW_ACCOUNT' || $p['checkout_operation_id']!==null ||
+        !achbotPayUxCurrentDraft($p) || !achbotPayUxUnclaimedDraftUsable($db,$p)) return null;
+    if (achbotProviderRow($db,'SELECT id FROM payment_attempts WHERE pay_row_id=? LIMIT 1','i',[$id])) return null;
+    $handle=achbotServiceSubjectObserve($db,$uid,(int)$p['order_id']);
+    return $handle===null?null:$handle+['pay_id'=>$id,'hash'=>$hash];
+}
+
+/** The actual customer wallet callback: exact owner and original invoice,
+ * optional read-only observation before money locks, one debit and capacity
+ * reservation. Replay reads the original funded command. */
 function achbotCheckoutWallet(mysqli $db,string $hash,int $actor,array $states): array {
     achbotPaymentEvidenceRequireAutocommit($db);
     achbotCheckoutRequireSchema($db);
-    // Resolve the subject only under its owner/pay locks. All first-admission
-    // transactions therefore use RR, so an add-on range cannot gain phantoms.
-    if (!achbotAddonBeginRangeTransaction($db)) throw new RuntimeException('checkout_wallet_begin');
+    // The preliminary observation is not admission authority. All first
+    // admissions revalidate under owner/pay locks and RR.
+    $subject=achbotCheckoutSubjectObservation($db,$actor,$hash);
     try {
+        if (!achbotAddonBeginRangeTransaction($db)) throw new RuntimeException('checkout_wallet_begin');
         $owner=achbotWalletLockOwnerLocked($db,$actor);
         $s=achbotProviderStatement($db,'SELECT * FROM pays WHERE hash_id=? AND user_id=? LIMIT 2 FOR UPDATE','si',[$hash,$actor]);
         $rows=$s->get_result()->fetch_all(MYSQLI_ASSOC);$s->close();
@@ -783,7 +807,7 @@ function achbotCheckoutWallet(mysqli $db,string $hash,int $actor,array $states):
             $db->rollback();
             return ['status'=>'already_funded','operation'=>(int)$op['id'],'stage'=>$op['stage']];
         }
-        $operation=achbotCheckoutAdmitDraftLocked($db,$pay,'wallet');
+        $operation=achbotCheckoutAdmitDraftLocked($db,$pay,'wallet',$subject);
         if ($operation===null) throw new DomainException('checkout_topup_method_invalid');
         $fund=achbotServiceFundLocked($db,$actor,$operation);
         if ($fund!=='funded') {
@@ -799,4 +823,5 @@ function achbotCheckoutWallet(mysqli $db,string $hash,int $actor,array $states):
         if (!$db->commit()) throw new RuntimeException('checkout_wallet_commit');
         return ['status'=>'funded','operation'=>$operation,'stage'=>'funded'];
     } catch (Throwable $e) {$db->rollback();throw $e;}
+    finally {achbotServiceSubjectRelease($db,$subject);}
 }

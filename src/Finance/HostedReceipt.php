@@ -181,14 +181,16 @@ function achbotHostedReceiptIssue(mysqli $db,int $payId,int $userId,string $meth
     achbotCheckoutRequireSchema($db);
     $lease=achbotOriginalDispatchLeaseBegin($db,$payId);
     if (!in_array($lease,['owned','borrowed'],true)) return ['status'=>'admission_busy'];
+    $subject=null;
     try {
+        $subject=achbotCheckoutSubjectObservation($db,$userId,$expectedHash,$payId);
         if (!achbotAddonBeginRangeTransaction($db)) throw new RuntimeException('hosted_issue_begin');
         try {
             $pay=achbotCheckoutPayLocked($db,$payId,$userId);
             if (!hash_equals($expectedHash,(string)$pay['hash_id'])) throw new DomainException('discount_quote_changed');
             if (achbotPayUxHasNewer($db,$pay,true)) throw new DomainException('checkout_draft_unavailable');
             $a=achbotProviderRow($db,'SELECT * FROM payment_attempts WHERE pay_row_id=? FOR UPDATE','i',[$payId]);
-            $operationId=$a===null?achbotCheckoutAdmitDraftLocked($db,$pay,$method):
+            $operationId=$a===null?achbotCheckoutAdmitDraftLocked($db,$pay,$method,$subject):
                 achbotCheckoutContinueAttemptLocked($db,$pay,$a,$method);
             $credential='';$quote=[];
             if ($a===null) {
@@ -200,7 +202,10 @@ function achbotHostedReceiptIssue(mysqli $db,int $payId,int $userId,string $meth
             $r=achbotHostedReceiptReserveLocked($db,$payId,$userId,$method,$operationId,$quote,$credential,$ipnSecret);
             if (!$db->commit()) throw new RuntimeException('hosted_reservation_commit');
         } catch (Throwable $e) {$db->rollback();throw $e;}
-    } finally {achbotOriginalDispatchLeaseEnd($db,$payId,$lease);}
+    } finally {
+        achbotServiceSubjectRelease($db,$subject);
+        achbotOriginalDispatchLeaseEnd($db,$payId,$lease);
+    }
     return achbotHostedReceiptDispatchReserved($db,$payId,$userId,$r,$botUrl,$description);
 }
 /** Real authenticated verifier; no service preflight or browser status.

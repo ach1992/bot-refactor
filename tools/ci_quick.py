@@ -144,6 +144,7 @@ SERVICE_REQUIRED_CASES = {
         'funded_buy_allows_actual_credential_rotation',
         'pre_dispatch_native_target_equality_not_our_effect',
         'actual_renew_checkout_draft',
+        'renewal_original_subject_proof_and_unknown_fallback',
         'actual_scoped_day_manual_checkout_draft',
         'actual_scoped_volume_manual_checkout_draft',
         'historical_prepaid_claim_no_adoption_or_new_effect',
