@@ -114,7 +114,18 @@ if ($x['op']==='sets') {
     $act('rich_status');$act('rich_pick_partial_retained');$act('rich_value');
     achbotRichConditionInput($f,'1',$now);$act('rich_confirm','commit');
     $current=achbotRichConditionResult($f);
-    $result=[$event,$current];
+    if (!in_array('payment_lifecycle',achbotPromoGuideMetricCategories()['activity'][1],true))
+        throw new RuntimeException('payment_lifecycle_metric_not_discoverable');
+    $f=achbotRichConditionStart('payment_lifecycle');
+    $act('rich_basis');$act('rich_pick_event');$act('rich_status');$act('rich_pick_credited');
+    $act('rich_routes');$act('rich_pick_topup');$act('rich_done');
+    $act('rich_payment_methods');$act('rich_payment_toggle_manual_usdt');$act('rich_done');
+    $act('rich_payment_networks');$act('rich_payment_toggle_trc20');$act('rich_done');
+    $act('rich_operator');$act('rich_pick_at_least');$act('rich_value');
+    achbotRichConditionInput($f,'1',$now);
+    $act('rich_period');$act('rich_rolling');achbotRichConditionInput($f,'7d',$now);
+    $act('rich_confirm','commit');
+    $result=[$event,$current,achbotRichConditionResult($f)];
 } elseif ($x['op']==='roundtrip') {
     require_once $root.'/src/Finance/PromotionEditor.php';
     $result=[];
@@ -774,8 +785,18 @@ def main():
                  operator='at_least',value=2,period=dict(kind='rolling',seconds=7*day)),
             dict(kind='service_lifecycle',basis='current',status='partial_retained',routes=['buy','renew'],
                  operator='at_least',value=1),
+            dict(kind='payment_lifecycle',basis='event',status='credited',routes=['topup'],
+                 payment=dict(methods=['manual_usdt'],networks=['TRC20']),operator='at_least',value=1,
+                 period=dict(kind='rolling',seconds=7*day)),
         ]
         cases.append('service_lifecycle_current_event_resolution_and_editor')
+        assert run('invalid',definitions=[
+            dict(kind='payment_lifecycle',basis='current',status='credited',operator='at_least',value=1,period=rolling),
+            dict(kind='payment_lifecycle',basis='event',status='declined',operator='at_least',value=1),
+            dict(kind='payment_lifecycle',basis='event',status='credited',operator='at_least',value=1,payment=dict(origins=['wallet'])),
+            dict(kind='payment_lifecycle',basis='event',status='credited',operator='at_least',value=1,routes=['auto_renew'])
+        ])==[True]*4
+        cases.append('payment_lifecycle_typed_editor_and_invalid_boundary')
         sql(f"""INSERT INTO discounts(id,hash_id,type,amount,expire_date,expire_count,used_by,title) VALUES
           (101,'old-history','percent',5,{now+day},10,'[1001,"1001",2001]','Old'),
           (102,'bad-history','percent',5,{now+day},10,'{{"unexpected":1}}','Invalid');

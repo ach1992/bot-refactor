@@ -1201,3 +1201,33 @@ not full success, even if the original operation's stage is completed.
 Legacy unlinked paid-looking receipts and inconsistent ownership/ledger
 proof remain unknown. Evaluation is batched and read-only; the condition
 does not change service availability or trigger any service operation.
+
+### Payment lifecycle conditions
+
+`payment_lifecycle` uses the same customer condition tree and count
+comparisons. Scope is the original invoice's route, optional server/plan
+and category (for service invoices), and the actual pinned receipt method
+or network. It covers external receipts and clean unissued drafts;
+internal Wallet-funded purchases and automatic renewals belong to the
+service lifecycle, not to a fabricated external payment.
+
+Current states include awaiting payment or receipt, review, uncertain or
+invalid receipt, hosted waiting or confirming, locally closed/superseded/
+expired drafts, and operator decline. Provider failure, partial-payment
+and refund observations are labeled as observations, not as proof of
+financial settlement or of a Wallet refund. Verified settlement and
+credited Wallet principal are separate facts; a later provider observation
+cannot undo a proven original credit.
+
+Historical events include issued invoice, recorded receipt start, verified
+settlement and credited principal. Use the original retained issue/start,
+settlement proof or credit journal clock. Hosted creation reservation is
+not a retained issuance timestamp; older manual/hosted verification can
+also lack its own event clock. Missing event time makes time-window
+membership unknown, even when all-time occurrence is proven. A mutable
+invoice update, request time or provider check time never substitutes for
+that clock. Local decline/expiry and provider observations are currently
+state conditions, not reconstructed historical transitions. Missing or
+contradictory original proof is unknown. No receipt is issued, verified or
+credited by evaluating the condition; existing admission locks and
+read-only batched evaluation are reused.

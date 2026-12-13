@@ -3,6 +3,7 @@ declare(strict_types=1);
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
 require_once __DIR__.'/../Finance/ServiceConversionFacts.php';
 require_once __DIR__.'/../Services/ResolutionFacts.php';
+require_once __DIR__.'/../Finance/PaymentLifecycleFacts.php';
 
 /** Current state and retained events deliberately have different vocabularies.
  * The latter cannot be inferred from mutable updated_at or from request age. */
@@ -13,19 +14,28 @@ function achbotAudienceLifecycleStatuses(string $kind,string $basis): array {
         'event'=>['admitted','funded','completed','cancelled','resolved','closed','refunded','partial_retained'],
         default=>[]
     };
+    if ($kind==='payment_lifecycle') return match($basis) {
+        'current'=>['awaiting_payment','awaiting_receipt','receipt_review','receipt_uncertain','receipt_invalid',
+            'hosted_waiting','hosted_confirming','needs_review','draft_closed','service_superseded','expired','declined',
+            'provider_failed_observed','provider_partial_observed','provider_refund_observed','verified','credited'],
+        'event'=>['issued','receipt_started','verified','credited'],
+        default=>[]
+    };
     return [];
 }
 function achbotAudienceLifecycleKind(string $kind): bool {
-    return $kind==='service_lifecycle';
+    return in_array($kind,['service_lifecycle','payment_lifecycle'],true);
 }
 /** Existing service history route registry, without implying success. */
 function achbotAudienceLifecycleRoutes(string $kind): array {
-    if ($kind!=='service_lifecycle') return [];
-    return ['buy'=>'success_buy','renew'=>'success_manual_renew','auto_renew'=>'success_auto_renew',
+    if ($kind==='payment_lifecycle') return array_map(static fn($type)=>$type[0],achbotServiceHistoryTypes())+
+        ['topup'=>"p.type='INCREASE_WALLET'"];
+    if ($kind==='service_lifecycle') return ['buy'=>'success_buy','renew'=>'success_manual_renew','auto_renew'=>'success_auto_renew',
         'volume'=>'success_volume','time'=>'success_time'];
+    return [];
 }
 function achbotAudienceLifecycleDefinition(array $node,int $now): array {
-    achbotAudienceFields($node,['kind','basis','status','operator','value'],['upper','period','scope','routes']);
+    achbotAudienceFields($node,['kind','basis','status','operator','value'],['upper','period','scope','routes',...($node['kind']==='payment_lifecycle'?['payment']:[])]);
     if (!is_string($node['basis']) || !is_string($node['status']) ||
         !in_array($node['status'],achbotAudienceLifecycleStatuses($node['kind'],$node['basis']),true) ||
         ($node['basis']==='current'&&array_key_exists('period',$node)))
@@ -42,6 +52,10 @@ function achbotAudienceLifecycleDefinition(array $node,int $now): array {
         if (!is_array($node['scope'])) throw new InvalidArgumentException('audience_lifecycle_scope');
         achbotAudienceFields($node['scope'],[],['servers','plans','categories']);
         foreach ($node['scope'] as $ids) achbotAudienceIds($ids);
+    }
+    if (array_key_exists('payment',$node)) {
+        if (!is_array($node['payment'])) throw new InvalidArgumentException('audience_lifecycle_payment');
+        achbotPaymentScopeValidate($node['payment'],true);
     }
     achbotAudienceMeasureFields($node);
     return $node;
@@ -147,5 +161,49 @@ function achbotAudienceServiceLifecycleCounts(mysqli $db,array $node,int $now,ar
             if ($ok===false||$q->errno) throw new RuntimeException('audience_service_lifecycle_legacy_read');
         } finally {$q->close();}
     }
+    return achbotAudienceEvidenceResults($counts,$node);
+}
+
+/** Set-based read of external invoice/receipt originals. An internal
+ * Wallet-only checkout or automatic renewal has no external receipt;
+ * the service lifecycle and original debit facts own those operations. */
+function achbotAudiencePaymentLifecycleCounts(mysqli $db,array $node,int $now,array $uids,bool $locked): array {
+    $counts=achbotAudienceEvidenceCounts($uids);
+    $scope=[];foreach ($node['scope']??[] as $field=>$ids) $scope[$field]=array_fill_keys($ids,true);
+    $routes=achbotAudienceLifecycleRoutes('payment_lifecycle');
+    $selected=array_intersect_key($routes,array_fill_keys($node['routes']??array_keys($routes),true));
+    [$owner,$params]=achbotAudienceIn('p.user_id',$uids);
+    $cat=isset($scope['categories'])?'(SELECT sp.catid FROM server_plans sp WHERE sp.id=p.plan_id'.($locked?' FOR UPDATE':'').')':'NULL';
+    $q=achbotProviderStatement($db,'SELECT p.user_id,'.achbotReceiptLifecycleProjection($locked).','.$cat.
+        ' FROM pays p'.($locked?' FORCE INDEX (idx_pays_user_v1)':'').
+        ' LEFT JOIN users u ON u.userid=p.user_id'.achbotReceiptLifecycleJoins($locked).
+        ' WHERE '.$owner.' AND ('.implode(' OR ',$selected).")
+        AND (p.state<>'paid_with_wallet' OR a.id IS NOT NULL)
+        ORDER BY p.user_id,p.id".($locked?' FOR UPDATE':''),str_repeat('i',count($params)),$params);
+    try {
+        $q->bind_result($uid,$raw,$category);
+        while (($ok=$q->fetch())===true) {
+            try {$proof=json_decode((string)$raw,true,64,JSON_THROW_ON_ERROR);}
+            catch (JsonException $e) {$proof=null;}
+            $fact=null;
+            if (is_array($proof)) {
+                $proof['receipt']['pay']=array_replace($proof['receipt']['pay'],$proof['pay_extra']);
+                $proof['receipt']['attempt']=array_replace($proof['receipt']['attempt'],$proof['attempt_extra']);
+                $p=$proof['receipt']['pay'];
+                $scopeFact=$p['type']==='INCREASE_WALLET'&&$scope?false:
+                    achbotAudienceScopeFact($scope,$p['server_id'],$p['plan_id'],$category);
+                $at=null;
+                $fact=achbotAudienceCombineFact('all',$scopeFact,
+                    achbotReceiptLifecycleFact($proof,$node['basis'],$node['status'],$now,$at));
+                if ($fact!==false&&isset($node['payment']))
+                    $fact=achbotAudienceCombineFact('all',$fact,achbotPaymentScopeFact($node['payment'],achbotReceiptLifecycleMethod($proof)));
+                if ($fact===true&&$node['basis']==='event'&&isset($node['period'])) {
+                    $fact=achbotAudiencePeriodFact($node['period'],$at,$now);
+                }
+            }
+            achbotAudienceEvidenceObserve($counts,(int)$uid,$fact);
+        }
+        if ($ok===false||$q->errno) throw new RuntimeException('audience_payment_lifecycle_read');
+    } finally {$q->close();}
     return achbotAudienceEvidenceResults($counts,$node);
 }

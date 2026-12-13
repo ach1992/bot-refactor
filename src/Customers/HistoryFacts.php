@@ -44,6 +44,7 @@ function achbotAudienceRichFactRead(mysqli $db,array $node,int $now,array $uids,
     return match($node['kind']) {
         'activity'=>achbotAudienceActivityFacts($db,$node,$now,$uids,$locked),
         'service_lifecycle'=>achbotAudienceServiceLifecycleCounts($db,$node,$now,$uids,$locked),
+        'payment_lifecycle'=>achbotAudiencePaymentLifecycleCounts($db,$node,$now,$uids,$locked),
         'subscription_count'=>achbotAudienceSubscriptionCounts($db,$node,$now,$uids,$locked),
         'promotion_use'=>achbotAudiencePromotionUses($db,$node,$now,$uids,$locked),
         'broadcast_delivery'=>achbotAudienceBroadcastDelivery($db,$node,$now,$uids,$locked)

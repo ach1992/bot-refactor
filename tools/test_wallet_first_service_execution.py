@@ -626,6 +626,10 @@ try {
                 throw new RuntimeException('fixture_manual_receipt');
         }
     }
+    elseif ($x['op']==='checkout_manual_start') {
+        require_once $argv[1].'/src/Finance/PaymentLifecycle.php';
+        $r=achbotPayUxStartManualReceipt($db,(int)$x['pay'],$x['method']??'bank_transfer',(int)$x['actor']);
+    }
     elseif ($x['op']==='checkout_approve') {
         require_once $argv[1].'/src/Finance/CheckoutRoutes.php';
         $r=achbotCheckoutApproveReceipt($db,$x['hash'],(int)($x['actor']??9001),9001);
@@ -638,8 +642,9 @@ try {
         try {
             if (!$db->begin_transaction()) throw new RuntimeException('fixture_reject_begin');
             try {
-                $pay=achbotCheckoutRejectReceiptLocked($db,$pid,1001,(int)($x['actor']??9001),9001,$x['hash']);
-                achbotFollowupInsertLocked($db,$pay,'manual_reject','customer','send','1001',null,
+                $owner=(int)($x['owner']??1001);
+                $pay=achbotCheckoutRejectReceiptLocked($db,$pid,$owner,(int)($x['actor']??9001),9001,$x['hash']);
+                achbotFollowupInsertLocked($db,$pay,'manual_reject','customer','send',(string)$owner,null,
                     ['text'=>'fixture original rejection','keys'=>null,'mode'=>'HTML']);
                 if (!$db->commit()) throw new RuntimeException('fixture_reject_commit');
                 $r=true;
@@ -1494,6 +1499,64 @@ def main():
                     assert finance()==before and len(requests)==calls
                 cases.append(mode+'_renewal_original_receipt_subject_proof_and_replay')
                 cases.append(mode+'_success_payment_history_original_receipt_wallet_and_unknown')
+            def payment_lifecycle_cases(mode):
+                uid=9301 if mode=='strict' else 9302
+                sql(f"INSERT INTO users(userid,name,username,wallet,date,isAdmin,first_start) VALUES ({uid},'Receipt fixture','receipt_{uid}',0,'1700000000',0,'sent')")
+                def draft(suffix):
+                    h=mode+'-lifecycle-'+suffix
+                    pid=php(mode,'checkout_insert',hash=h,type='INCREASE_WALLET',price=100,actor=uid)
+                    assert pid>0,(h,pid)
+                    return h,pid
+                def condition(status,basis='current',value=1,**kw):
+                    return dict(kind='payment_lifecycle',basis=basis,status=status,routes=['topup'],
+                        operator='exactly',value=value,**kw)
+                def facts(definitions,expected,now=None):
+                    before=finance();calls=len(requests)
+                    seen=php(mode,'success_audience_fact',definitions=definitions,owner=uid,now=now or int(time.time()))
+                    assert seen==expected,(mode,definitions,seen,expected)
+                    assert finance()==before and len(requests)==calls
+                recent=dict(kind='rolling',seconds=300)
+                bank=dict(methods=['bank_transfer']);hosted=dict(methods=['zarinpal'])
+                h,pid=draft('manual')
+                facts([condition('awaiting_payment'),condition('issued','event',0),condition('credited','event',0)],[True,True,True])
+                assert php(mode,'checkout_manual',pay=pid,actor=uid)
+                assert php(mode,'checkout_manual_start',pay=pid,actor=uid)
+                facts([condition('awaiting_receipt',payment=bank),condition('issued','event',payment=bank,period=recent),
+                       condition('receipt_started','event',payment=bank,period=recent),condition('verified',value=0)],[True]*4)
+                assert php(mode,'checkout_manual',pay=pid,actor=uid,submit=True)
+                facts([condition('receipt_review'),condition('credited',value=0)],[True,True])
+                r=php(mode,'checkout_approve',hash=h)
+                assert r['funding']=='wallet_only',r
+                assert php(mode,'checkout_approve',hash=h)['credit']['replayed']
+                facts([condition('credited'),condition('verified'),condition('credited','event',period=recent,payment=bank),
+                       condition('verified','event',period=recent),condition('receipt_review',value=0)],[True,True,True,None,True])
+                # Original credit time is not the request or update time.
+                old=int(time.time())-600
+                sql(f"UPDATE pays SET request_date={old},updated_at=FROM_UNIXTIME({old}) WHERE id={pid}")
+                facts([condition('credited','event',period=recent)],[True])
+                h2,p2=draft('hosted')
+                assert php(mode,'checkout_hosted_issue',pay=p2,actor=uid)['status']=='issued'
+                facts([condition('issued','event',payment=hosted),condition('issued','event',payment=hosted,period=recent),
+                       condition('awaiting_payment',payment=hosted),condition('credited',payment=hosted,value=0)],[True,None,True,True])
+                r=php(mode,'checkout_hosted_verify',pay=p2,actor=uid)
+                assert r['funding']=='wallet_only',r
+                facts([condition('credited',value=2),condition('credited','event',period=recent,payment=hosted),
+                       condition('verified','event',value=2),condition('verified','event',period=recent,payment=hosted)],[True,True,True,None])
+                h3,p3=draft('decline')
+                assert php(mode,'checkout_manual',pay=p3,actor=uid,submit=True)
+                assert php(mode,'checkout_reject',pay=p3,hash=h3,owner=uid)
+                facts([condition('declined',payment=bank),condition('credited',value=2)],[True,True])
+                # A contradictory pin is unknown, including on an exact-zero
+                # query; it never becomes an admitted negative observation.
+                pin=sql(f'SELECT wallet_invoice_sha256 FROM payment_attempts WHERE pay_row_id={pid}')
+                sql(f"UPDATE payment_attempts SET wallet_invoice_sha256=REPEAT('0',64) WHERE pay_row_id={pid}")
+                try:
+                    facts([condition('credited',payment=bank),condition('credited',payment=bank,value=0)],[None,None])
+                finally:sql(f"UPDATE payment_attempts SET wallet_invoice_sha256='{pin}' WHERE pay_row_id={pid}")
+                facts([condition('credited',payment=bank)],[True])
+                sql(f"INSERT INTO pays(hash_id,user_id,type,price,request_date,state) VALUES ('{mode}-lifecycle-legacy',{uid},'INCREASE_WALLET',100,1700000000,'paid')")
+                facts([condition('credited',value=2),condition('credited','event',value=2,period=recent)],[None,None])
+                cases.append(mode+'_payment_lifecycle_actual_receipt_and_retained_event_clocks')
             def subject_history_cases(mode):
                 def subscription(suffix):
                     buy=issue(mode,'history-'+suffix);fund(mode,buy)
@@ -2658,6 +2721,7 @@ def main():
                 for mode in modes:
                     original_subject_cases(mode)
                     original_subject_receipt_cases(mode)
+                    payment_lifecycle_cases(mode)
                     subject_history_cases(mode)
                     commercial_condition_cases(mode)
                     verified_subject_cycle_cases(mode)

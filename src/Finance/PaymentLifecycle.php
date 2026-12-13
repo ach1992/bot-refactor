@@ -661,6 +661,15 @@ function achbotPayUxDraftWithoutEvidence(mysqli $db,int $id,int $actor): bool {
     return $row!==null;
 }
 
+/** Correlated original draft successor; same-owner admission serializes
+ * the ID order. The fixed alias p belongs to the calling batch reader. */
+function achbotPayUxNewerOriginalSql(bool $locked=false): string {
+    return "EXISTS (SELECT 1 FROM pays newer".($locked?' FORCE INDEX (idx_pays_user_v1)':'').
+        " WHERE newer.user_id=p.user_id AND newer.id>p.id
+        AND SUBSTRING_INDEX(newer.type,'_',2)=SUBSTRING_INDEX(p.type,'_',2)
+        AND COALESCE(newer.order_id,0)=COALESCE(p.order_id,0) LIMIT 1".($locked?' FOR UPDATE':'').")";
+}
+
 /** Observe closure and admission evidence in one SQL statement. */
 function achbotPayUxUnadmittedClosed(mysqli $db,array $pay,?array $attempt): bool {
     if ($attempt!==null || !achbotPayUxCurrentDraft($pay) ||
@@ -669,9 +678,7 @@ function achbotPayUxUnadmittedClosed(mysqli $db,array $pay,?array $attempt): boo
         AND JSON_VALUE(p.checkout_draft_context,'$.version')='1'
         AND (p.state='expired' OR (p.state='pending' AND (
             (p.draft_expires_at IS NOT NULL AND p.draft_expires_at<=UNIX_TIMESTAMP())
-            OR EXISTS (SELECT 1 FROM pays newer WHERE newer.user_id=p.user_id
-                AND newer.id>p.id AND SUBSTRING_INDEX(newer.type,'_',2)=SUBSTRING_INDEX(p.type,'_',2)
-                AND COALESCE(newer.order_id,0)=COALESCE(p.order_id,0)))))
+            OR ".achbotPayUxNewerOriginalSql().")))
         AND ".achbotPayUxDraftWithoutEvidenceSql(),'ii',[(int)$pay['id'],(int)$pay['user_id']]);
     return $row!==null;
 }
@@ -680,7 +687,8 @@ function achbotPayUxUnadmittedClosed(mysqli $db,array $pay,?array $attempt): boo
  * Conservative semantic projection from durable local facts. 'paid' by itself
  * NEVER proves that Native delivery or a top-up effect was completed.
  */
-function achbotPayUxState(array $pay, ?array $attempt): string {
+function achbotPayUxState(array $pay, ?array $attempt, ?int $clock=null): string {
+    $clock=$clock??time();
     if (!empty($pay['projection_unknown'])) return 'needs_review';
     $state = (string)($pay['state'] ?? '');
     $stage = (string)($attempt['stage'] ?? '');
@@ -723,7 +731,7 @@ function achbotPayUxState(array $pay, ?array $attempt): string {
     // Issued deadlines are sealed, not recomputed from current settings.
 
     if (achbotPayUxManualProvider($provider) && $stage==='pending') {
-        if (!achbotPayUxReceiptOpen($attempt)) return 'expired';
+        if (!achbotPayUxReceiptOpen($attempt,$clock)) return 'expired';
         if ((string)($attempt['provider_status']??'')==='receipt_started')
             return 'awaiting_receipt';
     }
@@ -731,13 +739,13 @@ function achbotPayUxState(array $pay, ?array $attempt): string {
         if (!empty($attempt['payment_id']) ||
             !in_array($attempt['provider_status']??null,[null,'','waiting','pending'],true))
             return 'needs_review';
-        if (!achbotPayUxInvoiceOpen($attempt)) return 'expired';
-        return achbotPayUxHostedLinkOpen($pay,$attempt)?'awaiting_payment':'needs_review';
+        if (!achbotPayUxInvoiceOpen($attempt,$clock)) return 'expired';
+        return achbotPayUxHostedLinkOpen($pay,$attempt,$clock)?'awaiting_payment':'needs_review';
     }
     if (achbotPayUxManualProvider($provider) && $stage==='expired')
         return 'expired';
     if (!in_array($state,['pending','send'],true)) return 'needs_review';
-    if ($attempt===null && !empty($pay['draft_expires_at']) && (int)$pay['draft_expires_at']<=time())
+    if ($attempt===null && !empty($pay['draft_expires_at']) && (int)$pay['draft_expires_at']<=$clock)
         return 'expired';
     if (!empty($pay['superseded'])) {
         // A claimed provider/manual invoice is NOT financially cancelled by

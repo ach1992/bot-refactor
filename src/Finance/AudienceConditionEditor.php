@@ -10,6 +10,7 @@ function achbotRichConditionKinds(): array {
     return ['activity'=>achbotMessage('payment.promotions.rich_activity'),
         'subscription_count'=>achbotMessage('payment.promotions.rich_subscription_count'),
         'service_lifecycle'=>achbotMessage('payment.promotions.rich_service_lifecycle'),
+        'payment_lifecycle'=>achbotMessage('payment.promotions.rich_payment_lifecycle'),
         'promotion_use'=>achbotMessage('payment.promotions.rich_promotion_use'),
         'broadcast_delivery'=>achbotMessage('payment.promotions.rich_broadcast_delivery'),
         'segment_ref'=>achbotMessage('payment.promotions.groups')];
@@ -19,6 +20,7 @@ function achbotRichConditionHelp(string $kind): string {
         'activity'=>achbotMessage('payment.promotions.rich_help_activity'),
         'subscription_count'=>achbotMessage('payment.promotions.rich_help_subscription_count'),
         'service_lifecycle'=>achbotMessage('payment.promotions.rich_help_service_lifecycle'),
+        'payment_lifecycle'=>achbotMessage('payment.promotions.rich_help_payment_lifecycle'),
         'promotion_use'=>achbotMessage('payment.promotions.rich_help_promotion_use'),
         'broadcast_delivery'=>achbotMessage('payment.promotions.rich_help_broadcast_delivery'),
         'segment_ref'=>achbotMessage('payment.promotions.rich_help_group_ref')
@@ -77,6 +79,25 @@ function achbotRichConditionStatuses(string $kind,?string $basis=null): array {
             'partial_retained'=>achbotMessage('payment.promotions.rich_lifecycle_partial_retained'),
             'failure_recorded'=>achbotMessage('payment.promotions.rich_lifecycle_failure_recorded'),
             'admitted'=>achbotMessage('payment.promotions.rich_lifecycle_admitted'),
+            'awaiting_payment'=>achbotMessage('payment.promotions.rich_lifecycle_awaiting_payment'),
+            'awaiting_receipt'=>achbotMessage('payment.promotions.rich_lifecycle_awaiting_receipt'),
+            'receipt_review'=>achbotMessage('payment.promotions.rich_lifecycle_receipt_review'),
+            'receipt_uncertain'=>achbotMessage('payment.promotions.rich_lifecycle_receipt_uncertain'),
+            'receipt_invalid'=>achbotMessage('payment.promotions.rich_lifecycle_receipt_invalid'),
+            'hosted_waiting'=>achbotMessage('payment.promotions.rich_lifecycle_hosted_waiting'),
+            'hosted_confirming'=>achbotMessage('payment.promotions.rich_lifecycle_hosted_confirming'),
+            'needs_review'=>achbotMessage('payment.promotions.rich_lifecycle_needs_review'),
+            'draft_closed'=>achbotMessage('payment.promotions.rich_lifecycle_draft_closed'),
+            'service_superseded'=>achbotMessage('payment.promotions.rich_lifecycle_service_superseded'),
+            'expired'=>achbotMessage('payment.promotions.rich_lifecycle_expired'),
+            'declined'=>achbotMessage('payment.promotions.rich_lifecycle_declined'),
+            'provider_failed_observed'=>achbotMessage('payment.promotions.rich_lifecycle_provider_failed_observed'),
+            'provider_partial_observed'=>achbotMessage('payment.promotions.rich_lifecycle_provider_partial_observed'),
+            'provider_refund_observed'=>achbotMessage('payment.promotions.rich_lifecycle_provider_refund_observed'),
+            'verified'=>achbotMessage('payment.promotions.rich_lifecycle_verified'),
+            'credited'=>achbotMessage('payment.promotions.rich_lifecycle_credited'),
+            'issued'=>achbotMessage('payment.promotions.rich_lifecycle_issued'),
+            'receipt_started'=>achbotMessage('payment.promotions.rich_lifecycle_receipt_started'),
         ];
         return array_intersect_key($labels,array_fill_keys(achbotAudienceLifecycleStatuses($kind,$basis??''),true));
     }
@@ -217,7 +238,7 @@ function achbotRichConditionListIds(array $n,string $field): array {
 function achbotRichConditionListFields(array $n): array {
     return match($n['kind']){
         'activity'=>array_intersect(['topup','credited_topup','credited_payment'],$n['metrics']??[])&&empty($n['scope'])?[]:['servers','categories','plans'],
-        'subscription_count','service_lifecycle'=>['servers','categories','plans'],
+        'subscription_count','service_lifecycle','payment_lifecycle'=>['servers','categories','plans'],
         'promotion_use'=>['rules'],'broadcast_delivery'=>['broadcasts'],'segment_ref'=>['segments']};
 }
 function achbotRichConditionListSet(array &$n,string $field,array $ids): void {
@@ -257,6 +278,7 @@ function achbotRichPaymentScopeReceiptOnly(array $n): bool {
         !isset($n['payment']['origins']) && !in_array('wallet',$n['payment']['methods']??[],true);
 }
 function achbotRichPaymentScopeFields(array $n): array {
+    if ($n['kind']==='payment_lifecycle') return ['methods','networks'];
     if ($n['kind']!=='activity') return [];
     $mode=achbotActivityPaymentScopeMode($n['metrics']??[]);
     if ($mode===null&&!isset($n['payment'])) return [];
