@@ -663,6 +663,17 @@ aliases. Missing evidence remains unknown. Read-only quotes perform no
 Native requests, and definitive admission reuses the same activity reader
 with the locked current target.
 
+The subscription top-up continuity condition reuses verified Wallet top-up
+activity. Its count, sum, interval or streak concerns the original credited
+principal, filtered by the same payment, calendar and period predicates.
+For each credit, compare its immutable Wallet journal posting instant to
+the currently owned exact reference's uninterrupted consent interval.
+An invoice created earlier does not disqualify a later credit; an uncredited
+receipt, direct service funding, unrelated Wallet debit or migrated consent
+observation after the credit cannot prove the condition. Opt-out/re-enable
+starts a new consent interval. The normal service remains available without
+the optional benefit. This condition neither reserves nor earmarks funds.
+
 Do not select the historical and verified representation of the same
 operation type in one measure; compose separate conditions if needed.
 Existing history and sales reporting semantics are unchanged.

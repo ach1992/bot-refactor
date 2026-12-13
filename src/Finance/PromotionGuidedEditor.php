@@ -253,6 +253,7 @@ function achbotPromoGuideCommercialLabels(): array {
         'subject_continuous'=>achbotMessage('payment.promotions.commercial_continuous'),
         'subject_consent_anchor'=>achbotMessage('payment.promotions.commercial_anchor'),
         'subject_activity'=>achbotMessage('payment.promotions.rich_subject_activity'),
+        'subject_topup_activity'=>achbotMessage('payment.promotions.rich_subject_topup_activity'),
         'transaction_quantity'=>achbotMessage('payment.promotions.commercial_quantity'),
         'transaction_price'=>achbotMessage('payment.promotions.commercial_price'),
         'transaction_time'=>achbotMessage('payment.promotions.commercial_time'),
@@ -313,7 +314,7 @@ function achbotPromoGuideNodeLabel(array $n,bool $exact=false): string {
     }
     $m=achbotPromoGuideMetrics();$o=achbotPromoGuideOps();
     $kind=$n['kind'];
-    if ($kind==='subject_activity') return achbotRichSubjectActivityLabel($n);
+    if (in_array($kind,['subject_activity','subject_topup_activity'],true)) return achbotRichSubjectActivityLabel($n);
     if (($type=achbotPromoGuideCommercialType($kind))!==null) {
         $label=achbotPromoGuideCommercialLabels()[$kind];
         $value=achbotPromoGuideCommercialValue($type,$n['value']);
@@ -550,6 +551,7 @@ function achbotPromoGuideCheckView(mysqli $db,array $e): array {
 }
 function achbotPromoGuideMetricHelp(string $metric): string {
     if (($type=achbotPromoGuideCommercialType($metric))!==null) {
+        if ($metric==='subject_topup_activity') return achbotMessage('payment.promotions.rich_subject_topup_help');
         if ($metric==='subject_time_percent') return achbotMessage('payment.promotions.commercial_time_unknown');
         return match($type) {
             'seconds'=>achbotMessage('payment.promotions.commercial_seconds_help'),
@@ -950,7 +952,7 @@ function achbotPromoGuideView(mysqli $db,array $e): array {
             if (in_array($node['kind'],['users','referred'],true) ||
                 in_array(achbotPromoGuideCommercialType($node['kind']),['methods','networks'],true))
                 $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.promotions.edit_selection'),'edit_selection');
-            if ($node['kind']==='subject_activity'||achbotAudienceRichConditionKind($node['kind'])) $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.promotions.rich_edit'),'edit_rich');
+            if (in_array($node['kind'],['subject_activity','subject_topup_activity'],true)||achbotAudienceRichConditionKind($node['kind'])) $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.promotions.rich_edit'),'edit_rich');
             elseif (isset($node['operator'])) $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.promotions.edit_operator'),'edit_operator');
             if (achbotPromoGuideLeafValueKey($node)!==null || ($node['kind']==='subscription' && $node['status']==='expiring'))
                 $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.promotions.edit_value'),'edit_value');
@@ -1304,8 +1306,8 @@ function achbotPromoGuideAction(mysqli $db,array &$e,string $action,int $now): b
         } elseif ($action==='remove' && $path) {
             $i=array_pop($path);$p=achbotPromoGuideNode($root,$path);$p=achbotConditionTreeRemoveChild($p,$i);
             achbotPromoGuideReplace($root,$path,$p);achbotPromoGuideStoreRoot($d,$n['field'],$root,$n);$n['path']=$path;$previous=!empty($n['parent_pages'])?array_pop($n['parent_pages']):0;$n['after']=min($previous,max(0,intdiv(max(0,count($p['conditions'])-1),20)*20));$write=true;
-        } elseif ($action==='edit_rich'&&empty($e['numeric_user_ids'])&&($node['kind']==='subject_activity'||achbotAudienceRichConditionKind($node['kind']))) {
-            $n['operation']='replace';$n['rich']=$node['kind']==='subject_activity'?achbotRichSubjectActivityStart($node):achbotRichConditionStart($node['kind'],$node);$n['rich_return']='tree';$n['screen']='rich_fact';
+        } elseif ($action==='edit_rich'&&empty($e['numeric_user_ids'])&&(in_array($node['kind'],['subject_activity','subject_topup_activity'],true)||achbotAudienceRichConditionKind($node['kind']))) {
+            $n['operation']='replace';$n['rich']=in_array($node['kind'],['subject_activity','subject_topup_activity'],true)?achbotRichSubjectActivityStart($node):achbotRichConditionStart($node['kind'],$node);$n['rich_return']='tree';$n['screen']='rich_fact';
         } elseif (in_array($action,['edit_selection','edit_operator','edit_value','edit_window','edit_status'],true)&&!achbotAudienceRichConditionKind($node['kind'])) {
             $n['operation']='replace';$n['direct_edit']=true;
             if ($action==='edit_selection' && in_array($node['kind'],['users','referred'],true))
@@ -1335,9 +1337,9 @@ function achbotPromoGuideAction(mysqli $db,array &$e,string $action,int $now): b
     } elseif ($screen==='metrics' && $action==='metric_categories') unset($n['metric_category']);
     elseif ($screen==='metrics' && preg_match('/^pick_([a-z_]+)$/D',$action,$m) && isset(achbotPromoGuideMetrics(achbotPromoGuideConditionDomain($n['field'],$d))[$m[1]])) {
         $metric=$m[1];$n['metric']=$metric;
-        if ($metric==='subject_activity'||achbotAudienceRichConditionKind($metric)) {
+        if (in_array($metric,['subject_activity','subject_topup_activity'],true)||achbotAudienceRichConditionKind($metric)) {
             if (!empty($e['numeric_user_ids'])) throw new DomainException('promotion_editor_stale');
-            $n['rich']=$metric==='subject_activity'?achbotRichSubjectActivityStart():achbotRichConditionStart($metric);$n['rich_return']='metrics';$n['screen']='rich_fact';
+            $n['rich']=in_array($metric,['subject_activity','subject_topup_activity'],true)?achbotRichSubjectActivityStart(null,$metric):achbotRichConditionStart($metric);$n['rich_return']='metrics';$n['screen']='rich_fact';
         } elseif ($metric==='users'||$metric==='referred') {
             $node=$n['operation']==='replace'?achbotPromoGuideNode(achbotPromoGuideRoot($d,$n['field'],$n),$n['path']):[];
             achbotPromoGuideUserSelection($n,($node['kind']??null)===$metric?$node:[],$metric);

@@ -173,6 +173,7 @@ SERVICE_REQUIRED_CASES = {
         'renewal_original_receipt_subject_proof_and_replay',
         'success_payment_history_original_receipt_wallet_and_unknown',
         'same_subscription_history_actual_quote_admission_continuity',
+        'verified_topup_original_credit_continuity_and_reconsent',
         'exact_subject_conditions_manual_coupon_automatic_revalidation_and_unknown',
         'verified_current_cycle_purchase_renewal_extension_and_external_unknown',
     ),

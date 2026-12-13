@@ -18,7 +18,8 @@ function achbotCommercialConditionKinds(string $domain): array {
             'subject_remaining_time'=>'seconds','subject_remaining_volume'=>'bytes',
             'subject_time_percent'=>'percent','subject_volume_percent'=>'percent',
             'subject_auto_renew'=>'bool','subject_continuous'=>'seconds',
-            'subject_consent_anchor'=>'instant','subject_activity'=>'activity'],
+            'subject_consent_anchor'=>'instant','subject_activity'=>'activity',
+            'subject_topup_activity'=>'activity'],
         'transaction'=>[
             'transaction_quantity'=>'number','transaction_price'=>'toman',
             'transaction_time'=>'seconds','transaction_volume'=>'bytes'],
@@ -45,6 +46,14 @@ function achbotCommercialConditionValidate(array $node,string $domain): void {
     $type=achbotCommercialConditionKinds($domain)[$kind]??null;
     if ($type===null) throw new InvalidArgumentException('commercial_condition_kind');
     if ($type==='activity') {
+        if ($kind==='subject_topup_activity') {
+            achbotAudienceFields($node,['kind','value'],['negated']);
+            $leaf=$node['value'];
+            if (!is_array($leaf)||($leaf['kind']??null)!=='activity'||($leaf['metrics']??null)!==['credited_topup'])
+                throw new InvalidArgumentException('commercial_subject_topup_activity');
+            achbotAudienceActivityDefinition($leaf,time());
+            return;
+        }
         achbotAudienceFields($node,['kind','value','identity'],['negated','admission','continuous']);
         if (!in_array($node['identity'],['reference','physical'],true)||!is_array($node['value']))
             throw new InvalidArgumentException('commercial_subject_activity');
@@ -90,7 +99,7 @@ function achbotCommercialConditionValidate(array $node,string $domain): void {
 /** Historical qualifiers reuse the base subject predicates, never a
  * recursively evaluated subject-history query. */
 function achbotCommercialHistoricalAdmissionValidate(array $node): void {
-    if (($node['kind']??null)==='subject_activity') throw new InvalidArgumentException('commercial_subject_activity_recursive');
+    if (in_array($node['kind']??null,['subject_activity','subject_topup_activity'],true)) throw new InvalidArgumentException('commercial_subject_activity_recursive');
     if (in_array($node['kind']??null,['all','any'],true)) {
         foreach ($node['conditions']??[] as $child) {
             if (!is_array($child)) throw new InvalidArgumentException('commercial_subject_activity');
@@ -148,7 +157,7 @@ function achbotCommercialConditionFact(array $node,array $q,?callable $history=n
             $result=achbotAudienceCombineFact($kind,$result,achbotCommercialConditionFact($child,$q,$history));
             if ($result===($kind==='any')) break;
         }
-    } elseif ($kind==='subject_activity') $result=$history===null?null:$history($node);
+    } elseif (in_array($kind,['subject_activity','subject_topup_activity'],true)) $result=$history===null?null:$history($node);
     elseif (str_starts_with($kind,'subject_')) {
         $s=$q['_subject']??[];$e=$s['entitlement']??[];
         if (in_array($kind,['subject_continuous','subject_consent_anchor'],true))

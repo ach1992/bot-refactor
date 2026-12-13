@@ -1539,6 +1539,54 @@ def main():
                 h,_=draft(order,'restarted',100)
                 sql(f"UPDATE discounts SET is_active=0 WHERE id={rule}")
                 cases.append(mode+'_same_subscription_history_actual_quote_admission_continuity')
+
+                # The top-up is a customer Wallet credit, not a subscription
+                # debit. Consent must predate its actual ledger posting, not
+                # the invoice: create the invoice BEFORE opting back in.
+                topup_hash=mode+'-anchor-topup'
+                topup=php(mode,'checkout_insert',hash=topup_hash,type='INCREASE_WALLET',price=100)
+                assert topup>0
+                sql(f"UPDATE orders_list SET autoRenew='on',auto_renew_since_us=TIMESTAMPDIFF(MICROSECOND,'1970-01-01',UTC_TIMESTAMP(6)),auto_renew_start_known=1 WHERE id={order}")
+                sql(f"UPDATE orders_list SET autoRenew='off',auto_renew_since_us=NULL,auto_renew_start_known=0 WHERE id={other}")
+                subject=dict(kind='subject_topup_activity',value=dict(kind='activity',metrics=['credited_topup'],
+                    measure='sum',operator='at_least',value=100,payment=dict(methods=['bank_transfer'])))
+                name=mode+'-topup-consent-anchor'
+                cfg=json.dumps(dict(routes=['renew'],stack=False,scope=dict(plans=[7]),subject_conditions=subject))
+                sql(f"INSERT INTO discounts(hash_id,rule_mode,title,rule_config,type,amount,expire_date,expire_count,can_use,priority) VALUES ('{name}','campaign','{name}','{cfg}','amount',10,0,20,-1,1000)")
+                rule=int(sql(f"SELECT id FROM discounts WHERE hash_id='{name}'"))
+                def anchor_price(oid,price):
+                    money=finance();calls=len(requests)
+                    quote=php(mode,'commercial_quote',request=dict(customer_id=1001,route='renew',order_id=oid))['ordinary']
+                    assert quote['final_price_toman']==price,(quote,oid,price)
+                    if price is None:
+                        assert quote['conditional_price_toman']==100 and quote['campaign'] is None,quote
+                    assert len(requests)==calls and finance()==money
+                assert php(mode,'checkout_manual',pay=topup,submit=True)
+                # The seeded legacy paid-looking invoice is unproven;
+                # the submitted receipt cannot establish a positive offer.
+                anchor_price(order,None)
+                h,_=draft(order,'anchor-uncredited',100)
+                credit=php(mode,'checkout_approve',hash=topup_hash)
+                assert credit['funding']=='wallet_only',credit
+                assert php(mode,'checkout_approve',hash=topup_hash)['credit']['replayed']
+                assert sql(f"SELECT COUNT(*) FROM wallet_entries WHERE source_kind='payment_credit' AND source_ref='{topup}' AND delta_toman=100")=='1'
+                anchor_price(order,90)
+                anchor_price(other,100)
+                h,_=draft(order,'anchor-qualified',90);op=complete(h)
+                assert sql(f"SELECT state FROM discount_redemptions WHERE service_operation_id={op} AND discount_id={rule}")=='consumed'
+                h,pid=draft(order,'anchor-stale',90);money=finance()
+                sql(f"UPDATE orders_list SET autoRenew='off',auto_renew_since_us=NULL,auto_renew_start_known=0 WHERE id={order}")
+                php(mode,'checkout_wallet',hash=h,expect_error='discount_quote_changed')
+                assert finance()==money and sql(f"SELECT checkout_operation_id IS NULL FROM pays WHERE id={pid}")=='1'
+                sql(f"UPDATE orders_list SET autoRenew='on',auto_renew_since_us=TIMESTAMPDIFF(MICROSECOND,'1970-01-01',UTC_TIMESTAMP(6)),auto_renew_start_known=1 WHERE id={order}")
+                anchor_price(order,None)
+                h,_=draft(order,'anchor-restarted',100)
+                # A migrated observation after the credit cannot certify
+                # uninterrupted consent before its first observed instant.
+                sql(f"UPDATE orders_list SET auto_renew_start_known=0 WHERE id={order}")
+                h,pid=draft(order,'anchor-observed-unknown',100)
+                sql(f"UPDATE discounts SET is_active=0 WHERE id={rule}")
+                cases.append(mode+'_verified_topup_original_credit_continuity_and_reconsent')
             def commercial_condition_cases(mode):
                 buy=issue(mode,'subject-rule-buy');fund(mode,buy)
                 for stage in ('applied','completed'):step(mode,buy,stage)

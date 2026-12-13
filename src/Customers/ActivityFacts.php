@@ -282,6 +282,17 @@ function achbotAudienceStreakObserve(array &$a,array $node,int $now,array $scope
     else {$a['count']=0;$a['unknown']=$qualified===null;}
 }
 
+/** Known current opt-out excludes every possible historical anchor,
+ * even if its exact event instant is unavailable. */
+function achbotAudienceSubjectContinuousAt(array $subject,?int $instant): ?bool {
+    $consent=$subject['current']['consent']??[];
+    $current=achbotRenewConsentCurrentFact($consent);
+    if ($current!==true) return $current;
+    $clock=$subject['current']['admitted_at_us']??null;
+    return is_int($clock)&&$instant!==null?
+        achbotRenewConsentContinuousFact($consent,$instant,$clock):null;
+}
+
 /** A single stream per bounded physical user page; each source locks only
  * the requested owners in definitive admission. SQL sorting merges native
  * checkout and automatic renewal events. The PHP stream retains one
@@ -292,6 +303,8 @@ function achbotAudienceActivityFacts(mysqli $db,array $node,int $now,array $uids
     $result=array_fill_keys($uids,achbotAudienceActivityResult(achbotAudienceActivityAccumulator(),$node,$now));
     $scope=[];foreach ($node['scope']??[] as $field=>$ids) $scope[$field]=array_fill_keys($ids,true);
     $measure=$node['measure'];$chronological=achbotAudienceActivityChronological($measure);$streak=$measure==='streak';
+    $topupAnchor=($subject['mode']??null)==='topup_anchor';
+    if ($topupAnchor && $node['metrics']!==['credited_topup']) throw new LogicException('audience_topup_anchor_metrics');
     $timed=$chronological||$streak||isset($node['period'])||isset($node['calendar']);
     $sources=achbotServiceActivitySources($node['metrics'],$locked,in_array($measure,['sum','mean'],true),isset($node['payment']));
     $sql=[];$params=[];
@@ -312,7 +325,7 @@ function achbotAudienceActivityFacts(mysqli $db,array $node,int $now,array $uids
         // MariaDB's version-specific JSON expression coercibility.
         $evidence="CAST(".($source['evidence']??'NULL')." AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_bin";
         $proofKind=(int)($source['proof_kind']??0);
-        $us=$streak?'CAST('.($source['event_us']??'NULL').' AS SIGNED)':'NULL';
+        $us=($streak||$topupAnchor)?'CAST('.($source['event_us']??'NULL').' AS SIGNED)':'NULL';
         $eventId=$streak?($source['event_id']??'NULL'):'NULL';
         $sql[]='(SELECT '.$source['owner'].' AS uid,'.$date.' AS ts,'.$us.' AS event_us,'.$eventId.' AS event_id,'.
             $server.' AS server_id,'.$plan.' AS plan_id,'.$category.' AS category_id,'.
@@ -339,6 +352,14 @@ function achbotAudienceActivityFacts(mysqli $db,array $node,int $now,array $uids
                 if (!$proven) $ts=null;
                 if (isset($node['payment'])) {
                     $matched=achbotPaymentScopeFact($node['payment'],$receipt);
+                }
+                if ($topupAnchor) {
+                    // Credit belongs to the wallet owner, never to a particular
+                    // debit. Compare its original ledger time to the exact
+                    // subscription's current uninterrupted consent interval.
+                    $instant=$proven?achbotAudienceActivityInteger($eventUs):null;
+                    $matched=achbotAudienceCombineFact('all',$matched,
+                        achbotAudienceSubjectContinuousAt($subject,$instant));
                 }
             } elseif ((int)$proofKind===2) {
                 try {$row=is_string($evidence)?json_decode($evidence,true,64,JSON_THROW_ON_ERROR):null;}
@@ -367,11 +388,8 @@ function achbotAudienceActivityFacts(mysqli $db,array $node,int $now,array $uids
                     $matched=achbotAudienceCombineFact('all',$matched,
                         achbotCommercialConditionFact($subject['admission'],['_subject'=>$fact['subject']]));
                 if (!empty($subject['continuous'])) {
-                    $clock=$subject['current']['admitted_at_us']??null;
-                    $instant=$fact['successful_at_us'];
-                    $continuous=is_int($clock)&&is_int($instant)?
-                        achbotRenewConsentContinuousFact($subject['current']['consent']??[],$instant,$clock):null;
-                    $matched=achbotAudienceCombineFact('all',$matched,$continuous);
+                    $matched=achbotAudienceCombineFact('all',$matched,
+                        achbotAudienceSubjectContinuousAt($subject,$fact['successful_at_us']));
                 }
                 if ($membership===null) $matched=null;
             }

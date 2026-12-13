@@ -1054,6 +1054,11 @@ def main():
         r=admin(text='3')
         for action in ('rich_subject_admission','rich_subject_before_end','rich_subject_continuous','rich_confirm'):
             r=guide(r,action)
+        r=guide(guide(guide(r,'metric_add'),'metric_category_commercial'),'pick_subject_topup_activity')
+        for action in ('rich_measure','rich_pick_sum','rich_operator','rich_pick_at_least','rich_value'):
+            r=guide(r,action)
+        r=admin(text='100000')
+        r=guide(r,'rich_confirm')
         expected_subject={'kind':'all','conditions':[
             {'kind':'subject_before_end','value':True},
             {'kind':'subject_remaining_volume','operator':'at_least','value':524288000},
@@ -1061,7 +1066,9 @@ def main():
             {'kind':'subject_activity','identity':'reference','continuous':True,
              'admission':{'kind':'subject_before_end','value':True},
              'value':{'kind':'activity','measure':'streak','metrics':['success_manual_renew','success_auto_renew'],
-                      'operator':'at_least','value':3}}]}
+                      'operator':'at_least','value':3}},
+            {'kind':'subject_topup_activity','value':{'kind':'activity','measure':'sum','metrics':['credited_topup'],
+                      'operator':'at_least','value':100000}}]}
         assert working()['draft']['config']['subject_conditions']==expected_subject,working()
         r=guide_home(guide(r,'return'))
         r=guide(guide(r,'section_transaction'),'field_transaction')
