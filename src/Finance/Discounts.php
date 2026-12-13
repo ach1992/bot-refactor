@@ -141,6 +141,7 @@ function achbotDiscountApplyPaymentChoicesLocked(mysqli $db,array $pay,array $vi
     $base=achbotPromotionBasePrice($view['context'],(int)$pay['price']);
     $choices=achbotPromotionPaymentChoices(false);
     $old??=array_fill_keys(array_keys($choices),achbotServicePaymentOfferFields($view['context']['campaign']??null,$view['context']['discounts'][0]??null));
+    $choices=array_intersect_key($choices,$old);
     $q=array_replace($view['quote'],achbotPromotionOriginalQuoteUnits($view['quote']));
     $result=['success'=>false,'price'=>(int)$pay['price'],'view'=>$view];
     $now=time();$offers=[];$memo=[];$reason='discount_not_for_service';
@@ -158,7 +159,7 @@ function achbotDiscountApplyPaymentChoicesLocked(mysqli $db,array $pay,array $vi
         }
         [$fact,$why]=$memo[$memoKey];
         if ($fact===null) {$reason=$why;continue;}
-        if ($price-$fact['saving']===0&&$payment['method']!=='wallet'&&($dependent||achbotServicePaymentDependent($campaign))) continue;
+        if (!achbotServicePaymentOfferUsable(achbotServicePaymentOfferFields($campaign,$fact),$base,$payment)) continue;
         try {achbotPromotionProjectUnits($q,array_values(array_filter([$campaign,$fact])),$now);}
         catch (DomainException|InvalidArgumentException $e) {continue;}
         $offers[$key]['coupon']=$fact;
@@ -174,7 +175,10 @@ function achbotDiscountApplyPaymentChoicesLocked(mysqli $db,array $pay,array $vi
             (isset($available[$payment['method']])&&($payment['network']===null||in_array($payment['network'],$available[$payment['method']],true)));
         if ($isAvailable) $applicable[]=$fact;
     }
-    if (!$applicable) return $result+['reason'=>$reason,'minimum'=>achbotPromotionTerms($discount,$now)['min']??0];
+    if (!$applicable) {
+        foreach ($offers as $offer) if ($offer['coupon']!==null) {$reason='discount_no_monetary_method';break;}
+        return $result+['reason'=>$reason,'minimum'=>achbotPromotionTerms($discount,$now)['min']??0];
+    }
     if ($view['context']!==$context) {
         $view['context']=$context;
         $view=achbotDiscountWriteDraftLocked($db,$pay,$view,$price,$projection['payment_methods']);

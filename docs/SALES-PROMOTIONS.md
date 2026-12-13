@@ -225,6 +225,22 @@ coupon and first-admission evaluation, including the existing price
 stages and immutable original quote. A selected benefit that becomes
 invalid before admission requires reconfirmation, not silent repricing.
 
+Transaction method and incoming network predicates use the existing method
+registry. For a service with method-dependent benefits the draft freezes
+a separate campaign/coupon alternative per registered choice, with the
+original base price and units. The existing selector shows each available
+choice's actual price and additional units; payment availability and phone
+policy are evaluated at that price. Choosing, changing or removing a coupon
+preserves nonqualifying ordinary alternatives. No unchosen offer reserves
+allowance. First admission locks and revalidates the selected alternative,
+seals the method/network, amount and unit grants in the original operation,
+and creates only the actual selected receipt or internal Wallet debit.
+A stale chosen offer requires reconfirmation; issued receipts retain their
+original terms. A zero-price service uses the existing free confirmation,
+never a zero-value external receipt or a claim of external payment.
+Automatic renewal evaluates the proposed Wallet method. Unknown hosted
+incoming networks never satisfy network-dependent eligibility.
+
 Subject facts use the existing authenticated lifecycle and physical
 identity owner. Optional Native measurements occur outside the money
 transaction. The time percentage is available only from the original
@@ -291,7 +307,14 @@ mode and configured rates. Renewal and automatic renewal use the
 customer-owned `order_id`; the `day` and `volume` routes also need
 the exact configured `offer_id`. `coupon_code` is optional and
 explicit; the engine never silently searches for the best coupon and
-automatic renewal cannot apply one.
+automatic renewal cannot apply one. An optional proposed
+`payment` object has the registry `method` and explicit `network`
+(string or null), for example `{"method":"manual_usdt","network":"TRC20"}`.
+Without that choice, method-dependent offers remain conditional when they
+can change the outcome. With it, the same rule evaluation selects the
+choice-specific price/units and reports `payment.selected` and
+`payment.selected_availability`; this never proves actual settlement.
+Automatic renewal accepts only its internal Wallet choice.
 
 The response includes `observed_at`, `evaluated_at`, `ordinary`
 and optionally `prospective`. Each result distinguishes:

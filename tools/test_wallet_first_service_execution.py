@@ -1613,6 +1613,17 @@ def main():
                     rule('ordinary',5,1000)
                     code=rule('coupon',10,0,dict(kind='any',conditions=[method('bank_transfer'),trc]),'coupon')
                     prices={'B':80,'Z':90,'b':95,'c':70,'W':95}
+                    # Read-only scenario uses the actual selected choice and
+                    # must agree with the frozen checkout without holding it.
+                    before=finance()
+                    req=dict(customer_id=1001,route='standard',plan_id=7,quantity=1,purchase_mode='none')
+                    unknown=php(mode,'commercial_quote',request=req)['ordinary']
+                    assert unknown['status']=='conditional' and unknown['final_price_toman'] is None,unknown
+                    for method_name,network,amount in [('bank_transfer',None,70),('manual_usdt','TRC20',60),
+                        ('manual_usdt','BEP20',95),('wallet',None,95),('zarinpal',None,90)]:
+                        observed=php(mode,'commercial_quote',request=dict(req,payment=dict(method=method_name,network=network),coupon_code=code))['ordinary']
+                        assert observed['final_price_toman']==amount and observed['payment']['selected_availability']=='available',observed
+                    assert finance()==before
                     pid,h=draft('bank')
                     check(pid,prices)
                     r=php(mode,'checkout_discount',pay=pid,code=code)

@@ -17,7 +17,7 @@ function achbotCommercialQuoteRequest(array $r): array {
         throw new InvalidArgumentException('commercial_quote_route');
     $buy=in_array($route,['standard','custom'],true);
     $addon=in_array($route,['day','volume'],true);
-    $optional=['coupon_code'];
+    $optional=['coupon_code','payment'];
     if ($buy) array_push($optional,'plan_id','server_id','category_id','purchase_mode','quantity');
     if ($route==='custom') array_push($optional,'days','volume');
     if (!$buy) $optional[]='order_id';
@@ -45,6 +45,17 @@ function achbotCommercialQuoteRequest(array $r): array {
     if (array_key_exists('coupon_code',$r) &&
         (!is_string($r['coupon_code'])||$r['coupon_code']===''||!mb_check_encoding($r['coupon_code'],'UTF-8')))
         throw new InvalidArgumentException('commercial_quote_coupon');
+    if (array_key_exists('payment',$r)) {
+        $p=$r['payment'];
+        if (!is_array($p)||!is_string($p['method']??null)||!array_key_exists('network',$p)||
+            ($p['network']!==null&&!is_string($p['network'])))
+            throw new InvalidArgumentException('commercial_quote_payment');
+        achbotAudienceFields($p,['method','network'],[]);
+        $choice=achbotSelectedPaymentMethodFacts($p['method'],$p['network']);
+        if ($choice===null||($route==='auto_renew'&&$choice['method']!=='wallet'))
+            throw new InvalidArgumentException('commercial_quote_payment');
+        $r['payment']=$choice;
+    }
     return $r;
 }
 function achbotCommercialQuoteResult(string $status,string $reason,array $fields=[]): array {
@@ -280,6 +291,15 @@ function achbotCommercialPaymentProjection(mysqli $db,array $u,string $type,int 
             (in_array('DEFERRED',array_column($evidence,'status'),true)?'unknown':'unavailable'))];
 }
 
+/** Method-specific read-only projection. A zero-price service uses the
+ * native non-monetary confirmation, not a fabricated external receipt. */
+function achbotCommercialSelectedPaymentAvailability(array $projection,array $selected,int $price): string {
+    $method=$selected['method'];$network=$selected['network'];
+    if ($price===0) return $method==='wallet'?'not_required':'unavailable';
+    if (isset($projection['networks'][$method])&&($network===null||in_array($network,$projection['networks'][$method],true))) return 'available';
+    return ($projection['evidence'][$method]['status']??null)==='DEFERRED'?'unknown':'unavailable';
+}
+
 /** Totals can exceed PHP's native integer although each checkout unit is
  * valid. Decimal output remains exact without new runtime dependencies. */
 function achbotCommercialUnitTotal(int $value,int $quantity): string {
@@ -335,6 +355,8 @@ function achbotCommercialCouponObservation(mysqli $db,string $code,?array $scena
 function achbotCommercialQuoteTerms(mysqli $db,array $r,array $u,array $base,array $rules,
     int $now,callable $payment,array &$ruleMemo,array &$codeMemo,?array $scenario=null): array {
     $q=$base['quote'];$uid=$r['customer_id'];$automatic=$r['route']==='auto_renew';
+    $selected=$r['payment']??null;
+    if ($selected!==null) $q['_payment']=$selected;
     $conditional=$base['conditional'];$campaign=null;$coupon=null;$campaignProjection=null;$couponProjection=null;$considered=[];
     $outcome=$scenario===null?null:['status'=>'not_requested','eligible'=>null,'reason'=>'coupon_not_explicitly_entered','capped_fields'=>[]];
     $scenarioSeen=false;$higherUnknown=false;
@@ -344,6 +366,9 @@ function achbotCommercialQuoteTerms(mysqli $db,array $r,array $u,array $base,arr
         $virtual=$isScenario($rule);$reason=null;$unknown=false;$attribution=null;
         $fact=achbotPromotionEvaluate($db,$rule,$uid,$q,$base['plan'],$now,$automatic,false,(int)$u['id'],
             $reason,$unknown,$attribution,false,$virtual?$scenario['group']:null,$ruleMemo);
+        if ($fact!==null&&$selected!==null&&!achbotServicePaymentOfferUsable(achbotServicePaymentOfferFields($fact),$q['price'],$selected)) {
+            $fact=null;$reason='discount_not_for_service';
+        }
         $status=$fact!==null?($higherUnknown?'conditional_candidate':'applied'):($unknown?'unknown':'not_applied');
         $considered[]=['rule_id'=>isset($rule['id'])?(int)$rule['id']:null,'prospective'=>$virtual,
             'status'=>$status,'reason'=>$fact!==null?'eligible':$reason];
@@ -366,6 +391,9 @@ function achbotCommercialQuoteTerms(mysqli $db,array $r,array $u,array $base,arr
         $reason=null;$unknown=false;$attribution=null;$rule=$scenario['rule'];
         $fact=achbotPromotionEvaluate($db,$rule,$uid,$q,$base['plan'],$now,$automatic,false,(int)$u['id'],
             $reason,$unknown,$attribution,false,$scenario['group'],$ruleMemo);
+        if ($fact!==null&&$selected!==null&&!achbotServicePaymentOfferUsable(achbotServicePaymentOfferFields($fact),$q['price'],$selected)) {
+            $fact=null;$reason='discount_not_for_service';
+        }
         $outcome=['status'=>$fact!==null?'displaced':($unknown?'unknown':'ineligible'),
             'eligible'=>$fact!==null?true:($unknown?null:false),'reason'=>$fact!==null?'higher_priority_campaign':$reason,'capped_fields'=>[]];
         if ($fact!==null) $outcome['capped_fields']=achbotCommercialRuleProjection($db,$rule,$fact,true,$q,$now)['capped_fields'];
@@ -388,12 +416,17 @@ function achbotCommercialQuoteTerms(mysqli $db,array $r,array $u,array $base,arr
             if (count($cohort['uids'])>1) $couponMemo=&$cohort;
             $fact=achbotPromotionEvaluate($db,$rule,$uid,$q,$base['plan'],$now,false,false,(int)$u['id'],
                 $couponReason,$couponUnknown,$attribution,false,$virtual?$scenario['group']:null,$couponMemo);
+            if ($fact!==null&&$selected!==null&&!achbotServicePaymentOfferUsable(achbotServicePaymentOfferFields($campaign,$fact),$original['price'],$selected)) {
+                $fact=null;$couponReason='discount_not_for_service';
+            }
             if ($fact!==null) {
                 try {
                     achbotPromotionProjectUnits($original,array_values(array_filter([$campaign,$fact])),$now);
                     $projected=$payment($q['price']-$fact['saving']);
-                    if ($projected['availability']==='unavailable') $couponReason='discount_no_monetary_method';
-                    elseif ($projected['availability']==='unknown') {$couponUnknown=true;$couponReason='discount_payment_method_unknown';}
+                    $availability=$selected===null?$projected['availability']:
+                        achbotCommercialSelectedPaymentAvailability($projected,$selected,$q['price']-$fact['saving']);
+                    if ($availability==='unavailable') $couponReason='discount_no_monetary_method';
+                    elseif ($availability==='unknown') {$couponUnknown=true;$couponReason='discount_payment_method_unknown';}
                     else {$coupon=$fact;$couponProjection=achbotCommercialRuleProjection($db,$rule,$fact,$virtual,$q,$now);$couponReason='applied';}
                 } catch (DomainException|InvalidArgumentException $e) {$couponReason='discount_not_for_service';}
             }
@@ -425,6 +458,11 @@ function achbotCommercialQuoteTerms(mysqli $db,array $r,array $u,array $base,arr
         if ($outcome!==null&&$outcome['status']==='applied') {
             $outcome['status']='unknown';$outcome['reason']='commercial_quote_conditional';
         }
+    }
+    if ($selected!==null) {
+        $projection['selected']=$selected;
+        $projection['selected_availability']=$automatic?'wallet_only':
+            achbotCommercialSelectedPaymentAvailability($projection,$selected,$q['price']);
     }
     $projection['price_qualification']=$uncertainPrice?'conditional':'known_under_stated_terms';
     $units=[];

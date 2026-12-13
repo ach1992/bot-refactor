@@ -363,8 +363,8 @@ function achbotCheckoutHistoricalContext(array $pay): bool {
             }
             return !array_diff(array_keys($c),$keys);
         }
-        if (achbotServicePaymentDraftOffers($pay)!==null) {
-            foreach (achbotPromotionPaymentChoices(false) as $payment)
+        if (($offers=achbotServicePaymentDraftOffers($pay))!==null) {
+            foreach (array_intersect_key(achbotPromotionPaymentChoices(false),$offers) as $payment)
                 if (!achbotCheckoutHistoricalContext(achbotServicePaymentSelect($pay,$payment))) return false;
             return true;
         }
@@ -601,7 +601,9 @@ function achbotCheckoutDraftPaymentProjectionLocked(mysqli $db,array $pay,int $a
         $allNeed=true;
         foreach ($def['choices'] as $tag=>$meta) {
             $choice=achbotSelectedPaymentMethodFacts($method,$meta['network']);
-            $price=achbotServicePaymentOfferPrice($offers[achbotPaymentChoiceKey($choice)],(int)$pay['price']);
+            $offer=$offers[achbotPaymentChoiceKey($choice)]??null;
+            if ($offer===null) continue;
+            $price=achbotServicePaymentOfferPrice($offer,(int)$pay['price']);
             if ($price===0) {
                 if ($method!=='wallet') continue;
                 $eligible=true;$need=false;

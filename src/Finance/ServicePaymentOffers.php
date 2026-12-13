@@ -10,6 +10,10 @@ function achbotServicePaymentDependent(?array $fact): bool {
     $tree=$fact['terms']['config']['transaction_conditions']??null;
     return $tree!==null&&achbotCommercialConditionNeedsPayment($tree);
 }
+function achbotServicePaymentOfferUsable(array $offer,int $base,array $payment): bool {
+    return achbotServicePaymentOfferPrice($offer,$base)>0||$payment['method']==='wallet'||
+        (!achbotServicePaymentDependent($offer['campaign'])&&!achbotServicePaymentDependent($offer['coupon']));
+}
 function achbotServicePaymentOfferFields(?array $campaign,?array $coupon=null): array {
     return ['campaign'=>$campaign,'coupon'=>$coupon];
 }
@@ -29,7 +33,8 @@ function achbotServicePaymentOfferContext(array $context,int $base,array $offers
     unset($context['service_offers'],$context['service_payment'],$context['campaign'],$context['discounts']);
     $first=reset($offers);
     if ($first===false) throw new LogicException('service_payment_offers_empty');
-    $different=achbotServicePaymentDependent($first['campaign'])||achbotServicePaymentDependent($first['coupon']);
+    $different=achbotServicePaymentDependent($first['campaign'])||achbotServicePaymentDependent($first['coupon'])||
+        array_diff_key(achbotPromotionPaymentChoices(false),$offers)!==[];
     foreach ($offers as $offer) if ($offer!==$first) {$different=true;break;}
     if ($different) {$context['service_offers']=$offers;return [$context,$base];}
     if ($first['campaign']!==null) $context['campaign']=$first['campaign'];
@@ -53,7 +58,7 @@ function achbotServicePaymentCampaignFieldsLocked(mysqli $db,int $uid,array $q,a
             // external offer cannot assert that such a receipt was chosen;
             // keep other eligible ordinary alternatives. Common free
             // service still uses the established free Wallet confirmation.
-            if ($dependent&&$payment['method']!=='wallet'&&$fact['saving']===$q['price']) continue;
+            if (!achbotServicePaymentOfferUsable(achbotServicePaymentOfferFields($fact),$q['price'],$payment)) continue;
             $offers[$key]=achbotServicePaymentOfferFields($fact);unset($remaining[$key]);
         }
     }
@@ -68,11 +73,11 @@ function achbotServicePaymentDraftOffers(array $pay): ?array {
     if (!is_array($context)||!array_key_exists('service_offers',$context)) return null;
     $offers=$context['service_offers'];$choices=achbotPromotionPaymentChoices(false);
     if (isset($context['campaign'])||isset($context['discounts'])||isset($context['service_payment'])||
-        !is_array($offers)||!$offers||array_diff_key($offers,$choices)||array_diff_key($choices,$offers))
+        !is_array($offers)||!$offers||array_diff_key($offers,$choices))
         throw new RuntimeException('service_payment_offers_invalid');
     $base=achbotPromotionDraftBase($pay,$context);
     foreach ($offers as $key=>$offer) {
-        if (!is_array($offer)||array_keys($offer)!==['campaign','coupon']||
+        if (!is_array($offer)||count($offer)!==2||!array_key_exists('campaign',$offer)||!array_key_exists('coupon',$offer)||
             ($offer['campaign']!==null&&!is_array($offer['campaign']))||
             ($offer['coupon']!==null&&!is_array($offer['coupon'])))
             throw new RuntimeException('service_payment_offer_invalid');
@@ -82,9 +87,7 @@ function achbotServicePaymentDraftOffers(array $pay): ?array {
         $facts=achbotDiscountQuoteFacts(['request'=>['policy'=>$policy]]);
         if (isset($policy['campaign'],$policy['discounts'][0])&&!achbotPromotionCanStack($policy['campaign'],$policy['discounts'][0]['terms']))
             throw new RuntimeException('service_payment_offer_stack_conflict');
-        $price=achbotServicePaymentOfferPrice($offer,$base['price']);
-        if ($price===0&&$choices[$key]['method']!=='wallet'&&
-            (achbotServicePaymentDependent($offer['campaign'])||achbotServicePaymentDependent($offer['coupon'])))
+        if (!achbotServicePaymentOfferUsable($offer,$base['price'],$choices[$key]))
             throw new RuntimeException('service_payment_offer_zero_receipt');
         $stage=$base;
         foreach ([$offer['campaign'],$offer['coupon']] as $fact) if ($fact!==null) {
@@ -131,7 +134,11 @@ function achbotServicePaymentSelect(array $pay,array $payment): array {
     return $pay;
 }
 function achbotServicePaymentSelectLocked(mysqli $db,array $pay,string $method,?string $network): array {
-    if (achbotServicePaymentDraftOffers($pay)===null) return $pay;
+    if (achbotServicePaymentDraftOffers($pay)===null) {
+        if (achbotServicePaymentOriginalChoice($pay)!==null && (int)($pay['checkout_operation_id']??0)<=0)
+            throw new RuntimeException('service_payment_original_unbound');
+        return $pay;
+    }
     return achbotServicePaymentSelect($pay,achbotPromotionPaymentChoiceLocked($db,$method,$network));
 }
 function achbotServicePaymentCommitLocked(mysqli $db,array $original,array $selected): void {

@@ -183,7 +183,8 @@ function achbotServicePaymentOffersText(array $pay,array $available,?string $sel
             if (($selected!==null&&$tag!==$selected)||($onlyTags!==null&&!in_array($tag,$onlyTags,true))||
                 ($meta['network']!==null&&!in_array($meta['network'],$available[$method],true))) continue;
             $choice=achbotSelectedPaymentMethodFacts($method,$meta['network']);
-            $offer=$offers[achbotPaymentChoiceKey($choice)];
+            $offer=$offers[achbotPaymentChoiceKey($choice)]??null;
+            if ($offer===null) continue;
             $price=achbotServicePaymentOfferPrice($offer,$base['price']);
             $units=achbotPromotionComposeUnits(array_values(array_filter([$offer['campaign'],$offer['coupon']])),$base);
             $label=($meta['label'])();
