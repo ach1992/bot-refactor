@@ -1,0 +1,62 @@
+<?php
+declare(strict_types=1);
+if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
+require_once __DIR__.'/ReceiptMethods.php';
+
+/** One vocabulary for payment method and incoming network scope. Registry
+ * keys, not translated labels, are the stable authored identities. The
+ * existing invoice/proof owners validate an original before projecting it.
+ * This module neither performs payment nor changes method availability. */
+function achbotPaymentScopeOptions(string $field,bool $receiptOnly=true): array {
+    $methods=achbotCheckoutMethodRegistry();$out=[];
+    foreach ($methods as $key=>$m) {
+        if ($receiptOnly && !isset($m['receipt'])) continue;
+        if ($field==='methods') {$out[$key]=($m['label'])();continue;}
+        if ($field!=='networks') throw new InvalidArgumentException('payment_scope_field');
+        foreach ($m['choices'] as $choice) if (is_string($choice['network']??null))
+            $out[$choice['network']]=$choice['network'];
+    }
+    return $out;
+}
+function achbotPaymentScopeValidate(array $scope,bool $receiptOnly=true): void {
+    if (!$scope || array_diff(array_keys($scope),['methods','networks']))
+        throw new InvalidArgumentException('payment_scope_fields');
+    foreach ($scope as $field=>$ids) {
+        $options=achbotPaymentScopeOptions($field,$receiptOnly);
+        if (!is_array($ids)||!array_is_list($ids)||!$ids||
+            count(array_filter($ids,'is_string'))!==count($ids)||
+            count(array_unique($ids))!==count($ids)||array_diff($ids,array_keys($options)))
+            throw new InvalidArgumentException('payment_scope_values');
+    }
+}
+/** Project the incoming network named by a validated original receipt
+ * intent, not an invented blockchain attestation. For hosted settlement,
+ * its payout asset/currency is not proof of the customer's incoming chain.
+ * Distinguish not applicable from unobserved even under NOT. */
+function achbotOriginalReceiptMethodFacts(array $attempt): array {
+    $method=(string)($attempt['provider']??'');
+    $def=achbotCreditMethodDefinition($method);
+    if ($def===null) throw new RuntimeException('payment_credit_method_unsupported');
+    $networks=[];
+    foreach ($def['checkout']['choices'] as $choice)
+        if (is_string($choice['network']??null)) $networks[]=$choice['network'];
+    $network=null;$known=empty($def['incoming_network_unobserved']);
+    if ($networks) {
+        $intent=achbotManualIntentDecode((string)($attempt['checkout_url']??''),$method);
+        $network=$intent['network']??null;
+        $known=is_string($network)&&in_array($network,$networks,true)&&
+            $network===($attempt['settlement_currency']??null);
+        if (!$known) $network=null;
+    }
+    return ['method'=>$method,'network'=>$network,'network_known'=>$known];
+}
+function achbotPaymentScopeFact(array $scope,?array $fact): ?bool {
+    if (!$scope) return true;
+    if ($fact===null) return null;
+    if (isset($scope['methods']) && !in_array($fact['method'],$scope['methods'],true)) return false;
+    if (isset($scope['networks'])) {
+        if ($fact['network_known']!==true) return null;
+        if (!in_array($fact['network'],$scope['networks'],true)) return false;
+    }
+    return true;
+}

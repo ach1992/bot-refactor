@@ -2,6 +2,8 @@
 declare(strict_types=1);
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
 
+require_once __DIR__.'/PaymentMethodFacts.php';
+
 /** Shared working-form adapter. The condition remains private to the editor
  * until explicit confirmation; existing group/guide owners save the tree. */
 function achbotRichConditionKinds(): array {
@@ -36,6 +38,7 @@ function achbotRichConditionMeasures(): array {
 function achbotRichConditionMetrics(): array {
     return array_intersect_key(achbotPromoGuideMetrics(),array_fill_keys(['buy','renew','volume','time','topup'],true))+
         ['credited_topup'=>achbotMessage('payment.promotions.rich_metric_credited_topup'),
+         'credited_payment'=>achbotMessage('payment.promotions.rich_metric_credited_payment'),
          'success_buy'=>achbotMessage('payment.promotions.rich_metric_success_buy'),
          'success_manual_renew'=>achbotMessage('payment.promotions.rich_metric_success_manual_renew'),
          'success_auto_renew'=>achbotMessage('payment.promotions.rich_metric_success_auto_renew'),
@@ -90,6 +93,10 @@ function achbotRichConditionLabel(array $n): string {
     }
     foreach (['rules','broadcasts','segments'] as $k) if (isset($n[$k])) $s.=' — '.achbotPromoGuideScopeLabel($k).': '.count($n[$k]);
     foreach ($n['scope']??[] as $k=>$ids) $s.=' — '.achbotPromoGuideScopeLabel($k).': '.count($ids);
+    foreach ($n['payment']??[] as $field=>$ids) {
+        $options=achbotPaymentScopeOptions($field);
+        $s.=' — '.achbotRichPaymentScopeLabel($field).': '.implode(' / ',array_map(static fn($id)=>$options[$id]??$id,$ids));
+    }
     return $s;
 }
 function achbotRichConditionListIds(array $n,string $field): array {
@@ -97,7 +104,7 @@ function achbotRichConditionListIds(array $n,string $field): array {
 }
 function achbotRichConditionListFields(array $n): array {
     return match($n['kind']){
-        'activity'=>array_intersect(['topup','credited_topup'],$n['metrics']??[])&&empty($n['scope'])?[]:['servers','categories','plans'],
+        'activity'=>array_intersect(['topup','credited_topup','credited_payment'],$n['metrics']??[])&&empty($n['scope'])?[]:['servers','categories','plans'],
         'subscription_count'=>['servers','categories','plans'],
         'promotion_use'=>['rules'],'broadcast_delivery'=>['broadcasts'],'segment_ref'=>['segments']};
 }
@@ -105,6 +112,28 @@ function achbotRichConditionListSet(array &$n,string $field,array $ids): void {
     if (!in_array($field,achbotRichConditionListFields($n),true)) throw new DomainException('promotion_editor_stale');
     if (in_array($field,['rules','broadcasts','segments'],true)) {if ($ids) $n[$field]=$ids;else unset($n[$field]);}
     else {if ($ids) $n['scope'][$field]=$ids;else unset($n['scope'][$field]);if (empty($n['scope'])) unset($n['scope']);}
+}
+function achbotRichPaymentScopeLabel(string $field): string {
+    return match($field) {
+        'methods'=>achbotMessage('payment.promotions.rich_payment_methods'),
+        'networks'=>achbotMessage('payment.promotions.rich_payment_networks')
+    };
+}
+/** The common callback envelope uses lowercase ASCII actions. Resolve a
+ * selected token back to the registry's original case-preserving ID. */
+function achbotRichPaymentScopeActions(string $field): array {
+    $out=[];
+    foreach (achbotPaymentScopeOptions($field) as $id=>$label) {
+        $token=strtolower($id);
+        if (!preg_match('/^[a-z0-9_]+$/D',$token)||isset($out[$token]))
+            throw new LogicException('payment_scope_action_identity');
+        $out[$token]=['id'=>$id,'label'=>$label];
+    }
+    return $out;
+}
+function achbotRichPaymentScopeFields(array $n): array {
+    return $n['kind']==='activity' && (in_array($n['metrics']??[],[['credited_topup'],['credited_payment']],true) ||
+        isset($n['payment']))?['methods','networks']:[];
 }
 function achbotRichConditionListReset(array &$f): void {$f['after']=0;$f['history']=[];}
 function achbotRichConditionReady(array $n,int $now): bool {
@@ -136,6 +165,7 @@ function achbotRichConditionView(mysqli $db,array $f,int $now): array {
         if (isset($n['operator']) && ($n['kind']!=='activity'||isset($n['measure']))) $add(achbotMessage('payment.promotions.rich_choose_value'),'rich_value');
         if (!in_array($n['kind'],['subscription_count','segment_ref'],true)) $add(achbotMessage('payment.promotions.rich_choose_period'),'rich_period');
         foreach (achbotRichConditionListFields($n) as $k) $add(achbotPromoGuideScopeLabel($k).' ('.count(achbotRichConditionListIds($n,$k)).')','rich_list_'.$k);
+        foreach (achbotRichPaymentScopeFields($n) as $k) $add(achbotRichPaymentScopeLabel($k).' ('.count($n['payment'][$k]??[]).')','rich_payment_'.$k);
         if (achbotRichConditionReady($n,$now)) $add(achbotMessage('payment.customer_groups.group_confirm'),'rich_confirm');
         else $lines[]=achbotMessage('payment.promotions.rich_incomplete');
     } elseif (in_array($step,['measure','metrics','status','operator'],true)) {
@@ -152,6 +182,13 @@ function achbotRichConditionView(mysqli $db,array $f,int $now): array {
             $add(($selected?'✓ ':'').$label,'rich_pick_'.$k);
         }
         if ($step==='metrics') $add(achbotMessage('payment.promotions.rich_done'),'rich_done');
+    } elseif ($step==='payment_scope') {
+        $field=$f['payment_field'];$selected=$n['payment'][$field]??[];
+        $lines[]=achbotRichPaymentScopeLabel($field);
+        $lines[]=achbotMessage('payment.promotions.rich_payment_scope_help');
+        foreach (achbotRichPaymentScopeActions($field) as $token=>$choice)
+            $add((in_array($choice['id'],$selected,true)?'✓ ':'').$choice['label'],'rich_payment_toggle_'.$token);
+        $add(achbotMessage('payment.promotions.rich_done'),'rich_done');
     } elseif ($step==='period') {
         $add(achbotMessage('phone_admin.all_history'),'rich_all');
         $add(achbotMessage('payment.promotions.rich_rolling'),'rich_rolling');
@@ -197,6 +234,9 @@ function achbotRichConditionAction(mysqli $db,array &$f,string $action,int $now)
     }
     if ($step==='home') {
         if ($action==='rich_confirm') {achbotAudienceValidate($n,$now);return 'commit';}
+        if (preg_match('/^rich_payment_(methods|networks)$/D',$action,$m)&&in_array($m[1],achbotRichPaymentScopeFields($n),true)) {
+            $f['step']='payment_scope';$f['payment_field']=$m[1];return 'stay';
+        }
         if (preg_match('/^rich_list_(servers|categories|plans|rules|broadcasts|segments)$/D',$action,$m)&&in_array($m[1],achbotRichConditionListFields($n),true)) {
             $f['step']='list';$f['list']=$m[1];$f['query']='';$f['selected']=false;achbotRichConditionListReset($f);return 'stay';
         }
@@ -224,6 +264,18 @@ function achbotRichConditionAction(mysqli $db,array &$f,string $action,int $now)
                 if ($step==='status'&&$k!=='expiring') unset($n['days']);
                 $n[$step]=$k;$f['step']='home';
             }
+            return 'stay';
+        }
+    } elseif ($step==='payment_scope') {
+        $field=$f['payment_field'];
+        if ($action==='rich_done') {$f['step']='home';unset($f['payment_field']);return 'stay';}
+        $prefix='rich_payment_toggle_';
+        $choice=achbotRichPaymentScopeActions($field)[substr($action,strlen($prefix))]??null;
+        if (str_starts_with($action,$prefix)&&$choice!==null) {
+            $id=$choice['id'];$ids=$n['payment'][$field]??[];
+            $ids=in_array($id,$ids,true)?array_values(array_diff($ids,[$id])):[...$ids,$id];
+            if ($ids) $n['payment'][$field]=$ids;else unset($n['payment'][$field]);
+            if (empty($n['payment'])) unset($n['payment']);
             return 'stay';
         }
     } elseif ($step==='period') {

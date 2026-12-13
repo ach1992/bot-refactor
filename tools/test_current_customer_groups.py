@@ -379,11 +379,14 @@ def verify_groups():
         assert actions(r)['rich_pick_credited_topup']['text']==message('payment.promotions.rich_metric_credited_topup')
         r=tap(r,'rich_pick_credited_topup','rich_done')
         assert not any(k.startswith('rich_list_') for k in actions(r)),r
+        r=tap(r,'rich_payment_methods','rich_payment_toggle_manual_usdt','rich_payment_toggle_nowpayments','rich_done')
+        r=tap(r,'rich_payment_networks','rich_payment_toggle_bep20','rich_done')
         r=tap(r,'rich_operator','rich_pick_at_least','rich_value');r=submit('۱۰۰۰۰۰')
         r=tap(r,'rich_period','rich_rolling');r=submit('30d')
         r=tap(r,'rich_confirm')
         verified={'kind':'activity','measure':'sum','metrics':['credited_topup'],'operator':'at_least',
-                  'value':100000,'period':{'kind':'rolling','seconds':2592000}}
+                  'value':100000,'period':{'kind':'rolling','seconds':2592000},
+                  'payment':{'methods':['manual_usdt','nowpayments'],'networks':['BEP20']}}
         assert definition()==verified,definition()
         r=tap(r,'back','preview')
         assert 'confirm' in actions(r) and state()['preview']['stats']['proposed_count']==0,r

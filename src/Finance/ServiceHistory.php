@@ -311,9 +311,9 @@ function achbotServiceActivitySources(array $metrics,bool $final=false,bool $amo
     if (in_array('topup',$metrics,true))
         foreach (achbotCustomerHistorySources('topup',$final) as $source)
             $out[]=$source+['amount'=>$amountProof?'CASE WHEN p.price>=0 THEN p.price ELSE NULL END':'NULL','quantity'=>'NULL','server'=>'NULL','plan'=>'NULL'];
-    if (in_array('credited_topup',$metrics,true)) {
+    if (array_intersect(['credited_topup','credited_payment'],$metrics)) {
         require_once __DIR__.'/PaymentCredit.php';
-        $out[]=achbotVerifiedTopupActivitySource($final)+['proof_kind'=>1];
+        $out[]=achbotVerifiedReceiptActivitySource($final,in_array('credited_topup',$metrics,true))+['proof_kind'=>1];
     }
     return array_merge($out,achbotServiceSuccessActivitySources($metrics,$final));
 }

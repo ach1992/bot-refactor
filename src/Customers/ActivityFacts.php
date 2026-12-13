@@ -11,11 +11,11 @@ function achbotAudienceActivityMeasures(): array {
     return ['count','quantity','sum','mean','first_age','last_age','first_time','last_time','last_gap','mean_gap','median_gap'];
 }
 function achbotAudienceActivityDefinition(array $node,int $now): array {
-    achbotAudienceFields($node,['kind','metrics','measure','operator','value'],['upper','period','scope']);
+    achbotAudienceFields($node,['kind','metrics','measure','operator','value'],['upper','period','scope','payment']);
     $metrics=$node['metrics'];
     if (!is_array($metrics)||!array_is_list($metrics)||!$metrics ||
         count(array_filter($metrics,'is_string'))!==count($metrics) ||
-        array_diff($metrics,array_merge(array_keys(achbotServiceHistoryTypes()),array_keys(achbotServiceSuccessMetrics()),['topup','credited_topup'])) ||
+        array_diff($metrics,array_merge(array_keys(achbotServiceHistoryTypes()),array_keys(achbotServiceSuccessMetrics()),['topup','credited_topup','credited_payment'])) ||
         count(array_unique($metrics))!==count($metrics))
         throw new InvalidArgumentException('audience_activity_metrics');
     if (!is_string($node['measure']) || !in_array($node['measure'],achbotAudienceActivityMeasures(),true))
@@ -28,7 +28,15 @@ function achbotAudienceActivityDefinition(array $node,int $now): array {
             throw new InvalidArgumentException('audience_activity_duplicate_original');
     // Incoming Wallet credit and outgoing service expenditure are distinct
     // economic measures; adding them is not a meaningful net amount.
-    $incoming=array_intersect($metrics,['topup','credited_topup']);
+    $incoming=array_intersect($metrics,['topup','credited_topup','credited_payment']);
+    if (in_array('credited_payment',$metrics,true)&&count($metrics)!==1)
+        throw new InvalidArgumentException('audience_activity_duplicate_original');
+    if (array_key_exists('payment',$node)) {
+        if (!in_array($metrics,[['credited_topup'],['credited_payment']],true)||!is_array($node['payment']))
+            throw new InvalidArgumentException('audience_activity_payment_scope');
+        require_once __DIR__.'/../Finance/PaymentMethodFacts.php';
+        achbotPaymentScopeValidate($node['payment']);
+    }
     // These are two different evidence bases for the SAME original
     // recharge invoice; do not count a single receipt twice.
     if (count($incoming)>1 || (in_array($measure,['sum','mean'],true) && $incoming && count($metrics)!==1))
@@ -223,9 +231,14 @@ function achbotAudienceActivityFacts(mysqli $db,array $node,int $now,array $uids
             }
             $proven=true;
             if ((int)$proofKind===1) {
-                $amount=is_string($evidence)?achbotVerifiedTopupActivityFact($evidence):null;
-                $proven=$amount!==null;
+                $receipt=is_string($evidence)?achbotVerifiedReceiptActivityFact($evidence,in_array('credited_topup',$node['metrics'],true)):null;
+                $amount=$receipt['amount']??null;$proven=$receipt!==null;
                 if (!$proven) $ts=null;
+                if (isset($node['payment'])) {
+                    $matched=achbotPaymentScopeFact($node['payment'],$receipt);
+                    if ($matched===false) continue;
+                    if ($matched===null) $proven=false;
+                }
             } elseif ((int)$proofKind===2) {
                 try {$row=is_string($evidence)?json_decode($evidence,true,64,JSON_THROW_ON_ERROR):null;}
                 catch (JsonException $e) {$row=null;}

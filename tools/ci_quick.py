@@ -144,10 +144,6 @@ SERVICE_REQUIRED_CASES = {
         'funded_buy_allows_actual_credential_rotation',
         'pre_dispatch_native_target_equality_not_our_effect',
         'actual_renew_checkout_draft',
-        'renewal_original_subject_proof_and_unknown_fallback',
-        'renewal_original_receipt_subject_proof_and_replay',
-        'exact_subject_conditions_manual_coupon_automatic_revalidation_and_unknown',
-        'verified_current_cycle_purchase_renewal_extension_and_external_unknown',
         'actual_scoped_day_manual_checkout_draft',
         'actual_scoped_volume_manual_checkout_draft',
         'historical_prepaid_claim_no_adoption_or_new_effect',
@@ -171,6 +167,12 @@ SERVICE_REQUIRED_CASES = {
         'manual_rejection_cancels_original_and_recovers_notice_without_money',
         'actual_private_operator_delivery_and_report_confirmation_once',
         'unknown_delivery_part_visible_even_with_pending_aggregate',
+    ),
+    'subject-evidence': (
+        'renewal_original_subject_proof_and_unknown_fallback',
+        'renewal_original_receipt_subject_proof_and_replay',
+        'exact_subject_conditions_manual_coupon_automatic_revalidation_and_unknown',
+        'verified_current_cycle_purchase_renewal_extension_and_external_unknown',
     ),
     'plan-recovery': (
         'current_draft_scoped_to_own_plan_journal',
@@ -468,6 +470,8 @@ REQUIRED_CURRENT_CASES = {
         "actual_browser_nowpayments_local_policy_validation_and_original_reopen",
         "actual_browser_current_config_not_request_snapshot_and_original_receipt",
         "signed_child_verified_exact_quote_once",
+        "verified_hosted_payment_method_and_unknown_incoming_network",
+        "verified_original_external_payment_distinct_from_topup_and_service_success",
         "actual_admission_lost_creation_original_secret_ipn_recovery_and_poll_once",
     ),
     "wallet_first_funding": (
@@ -582,6 +586,7 @@ REQUIRED_SCENARIOS = {
         "direct gift, no fictitious payment/service, replay allowance and outbox",
         "top-up preview, exact admission, original receipt, principal+bonus and replay",
         "verified recharge activity principal actual UTC instant and unknown original evidence",
+        "verified payment and recharge history method network and unknown proof",
         "original abandoned topup promotion payload compaction and preserved identity",
         "separate paid and promotional reporting",
         "stale quote denial and admitted policy immutability",
@@ -1247,7 +1252,7 @@ def validate_proof(name: str, raw: str) -> dict:
             else:
                 expected = [mode+"_"+case for mode in modes
                             for case in SERVICE_REQUIRED_CASES[section]]
-                if section in {"plan-recovery", "resolution", "referral"}:
+                if section in {"plan-recovery", "resolution", "referral", "subject-evidence"}:
                     if Counter(reported) != Counter(expected):
                         raise ValueError(f"{name}: incorrect focused case coverage")
                 else:

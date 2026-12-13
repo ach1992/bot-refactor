@@ -900,8 +900,8 @@ def main():
     ap.add_argument('--run-disposable',required=True,action='store_true')
     ap.add_argument('--report',type=Path)
     focus=ap.add_mutually_exclusive_group()
-    sections=('core','commerce','names','bulk','payment-actions','delivery-identity','reports','matrix','matrix-buy-variants')
-    focus.add_argument('--section',choices=('all',*sections,'plan-recovery','referral','resolution','catalogue-migration','subject-evidence'),default='all',
+    sections=('core','commerce','names','bulk','payment-actions','delivery-identity','reports','matrix','matrix-buy-variants','subject-evidence')
+    focus.add_argument('--section',choices=('all',*sections,'plan-recovery','referral','resolution','catalogue-migration'),default='all',
         help='all runs the original combined suites; matrix sections require their own disposable database')
     # Keep the established focused developer entrypoints as aliases.
     for flag,section in (
@@ -913,7 +913,7 @@ def main():
         focus.add_argument('--'+flag+'-only',dest='section',action='store_const',const=section)
     ap.add_argument('--mysqli-mode',choices=('both','strict','off'),default='both')
     args=ap.parse_args()
-    active=set(sections)-{'matrix','matrix-buy-variants'} if args.section=='all' else {args.section}
+    active=set(sections)-{'matrix','matrix-buy-variants','subject-evidence'} if args.section=='all' else {args.section}
     modes=('strict','off') if args.mysqli_mode=='both' else (args.mysqli_mode,)
     if args.section=='bulk' and 'strict' not in modes:
         ap.error('The large report scenario uses strict MySQLi mode')
@@ -4031,10 +4031,6 @@ DELIMITER ;
                 op=r['operation']
                 for stage in ('progressed','progressed','applied','completed'):step(mode,op,stage)
                 cases.append(mode+'_actual_renew_checkout_draft')
-                original_subject_cases(mode)
-                original_subject_receipt_cases(mode)
-                commercial_condition_cases(mode)
-                verified_subject_cycle_cases(mode)
                 # A submitted current receipt is a financial claim, not
                 # physical ownership. Supersede its original unpaid quote
                 # on a verified plan change; preserve and credit late proof.

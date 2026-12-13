@@ -133,6 +133,11 @@ try {
         'expire'=>achbotPayUxExpireInvoice($db,$id,(int)$c['clock']),
         'review'=>achbotGatewayReviewCommit($db,(int)($c['actor']??9001),(int)$c['attempt'],$c['decision'],9001),
         'outcome'=>achbotCheckoutReceiptOutcome($db,$id),
+        'payment_history'=>(static function() use ($db,$c,$owner) {
+            require_once $GLOBALS['argv'][1].'/src/Customers/Audience.php';
+            $row=achbotProviderRow($db,'SELECT id FROM users WHERE userid=?','i',[$owner]);
+            return achbotAudienceMatchFact($db,(int)$row['id'],$c['condition'],time());
+        })(),
         'status_projection'=>(static function() use ($db,$id) {
             require_once $GLOBALS['argv'][1].'/src/Finance/PaymentMessages.php';
             [$pay,$attempt]=achbotPayUxProjectionSource($db,$id);
@@ -402,6 +407,18 @@ def main():
                 assert sql(f"SELECT COUNT(*) FROM payment_transactions t JOIN payment_attempts a ON a.id=t.attempt_id WHERE a.pay_row_id={pid}")=='2'
                 assert sql(f"SELECT GROUP_CONCAT(role ORDER BY role) FROM payment_followup_intents WHERE pay_row_id={pid} AND service_operation_id IS NULL AND stage='wallet_credit'")=='customer,service_admin,service_channel'
                 case('signed_child_verified_exact_quote_once')
+                # Multiple verified hosted children still establish one
+                # original credit. Merchant payout is NOT incoming network.
+                n=int(sql("SELECT COUNT(*) FROM payment_attempts WHERE provider='nowpayments' AND wallet_credit_entry_id IS NOT NULL"))
+                def history(metric,operator,value,payment):
+                    return result(mode,'payment_history',condition=dict(kind='activity',metrics=[metric],
+                        measure='count',operator=operator,value=value,payment=payment))
+                before=snapshot();start=len(calls)
+                assert history('credited_topup','at_least',n,{'methods':['nowpayments']}) is True
+                assert history('credited_payment','at_least',n,{'methods':['nowpayments']}) is True
+                assert history('credited_topup','exactly',0,{'methods':['nowpayments'],'networks':['BEP20']}) is None
+                assert snapshot()==before and len(calls)==start
+                case('verified_hosted_payment_method_and_unknown_incoming_network')
                 pid=seed(mode+'-uncertain')
                 responses['/next/issue']=(503,dict(code=-1,trans_id='lost-reference'))
                 start=len(calls)
@@ -431,6 +448,15 @@ $id=achbotServiceIssueLocked($db,1001,'fixture',$argv[4],$q);$db->commit();echo 
                 assert bal()==b+100
                 sql("UPDATE server_info SET active=1 WHERE id=2")
                 case('actual_hosted_service_receipt_survives_disabled_panel')
+                # The actual credited external receipt is a payment even
+                # if the intended service could not be funded. It is not a
+                # Wallet top-up request or a completed service operation.
+                n=int(sql("SELECT COUNT(*) FROM payment_attempts WHERE provider='nextpay' AND wallet_credit_entry_id IS NOT NULL"))
+                before=snapshot();start=len(calls)
+                assert history('credited_payment','at_least',n,{'methods':['nextpay']}) is True
+                assert history('credited_topup','at_least',n,{'methods':['nextpay']}) is not True
+                assert snapshot()==before and len(calls)==start
+                case('verified_original_external_payment_distinct_from_topup_and_service_success')
                 oid=int(subprocess.check_output(['php','-n','-d','extension=mysqlnd','-d','extension=mysqli',str(qdriver),str(source),str(work/'mysql.sock'),DB,mode+'-rejected-service'],env=env,text=True))
                 pid=seed(mode+'-rejected',kind='BUY_SUB');ref=mode+'-rejected-id'
                 responses['/next/issue']=(200,dict(code=-1,trans_id=ref))

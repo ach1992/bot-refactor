@@ -577,9 +577,23 @@ journal, contributes. Its time is the actual journal credit instant (UTC),
 not the invoice request date. Gifts, top-up bonuses, transfers, staff
 adjustments and uncredited invoices do not contribute. A legacy paid-looking
 invoice without verifiable original evidence is unknown, not a proven credit
-or a proven zero. Do not select both representations of the same recharge
-in one activity measure. They may be used independently in composed
-conditions. Neither representation supports service-target scope.
+or a proven zero. The same verified receipt source also provides
+`credited_payment`: actual external credits, including direct-checkout
+receipts, independently of later service completion. Internal Wallet
+funding, promotional credits, and gift/transfer entries are not external
+payments. A credit event and a successful service are separate facts;
+do not aggregate overlapping representations as though they were two
+payments. The existing activity editor supports optional `payment`
+scope for `credited_topup` or `credited_payment` alone, with method and
+incoming-network choices from the payment registry. Each selected set is
+OR; method and network sets combine with AND. A manual receipt's network
+comes from its validated original pinned intent. A hosted merchant payout
+currency is not the customer's incoming chain. Unobserved network or
+unverified original evidence stays UNKNOWN; a known mismatching method
+excludes the event. Actual credit time and nominal credited amount retain
+the existing proof semantics. Method-specific benefit selection at
+checkout and post-success payout are separate implementation work.
+Neither credit measure supports service-target scope.
 The same activity editor also offers verified full-original success:
 `success_buy`, `success_manual_renew`, `success_auto_renew`,
 `success_volume` and `success_time`. Each original service operation

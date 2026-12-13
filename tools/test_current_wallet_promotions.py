@@ -174,11 +174,27 @@ case 'credited_activity_fixture':
         assert facts(defs)==expected,facts(defs)
         # The ledger writes UTC independent of session timezone.
         assert facts(defs,'+03:30')==expected
+        bank={'methods':['bank_transfer']}
+        other={'methods':['zarinpal']}
+        chain={'networks':['BEP20']}
+        def paid(measure,value,operator='exactly',**extra):
+            return dict(credited(measure,value,operator,**extra),metrics=['credited_payment'])
+        # Method comes from the proven original receipt. A fiat receipt
+        # cannot satisfy a blockchain network predicate. Payment credits
+        # count once; the gift and the promotional credit do not count.
+        assert facts([credited('count',1,payment=bank),credited('sum',100000,payment=bank),
+                      credited('count',0,payment=other),credited('count',0,payment=chain),
+                      paid('count',1),paid('sum',100000,payment=bank)])==[
+                        [True,False],[True,False],[True,True],[True,True],[True,False],[True,False]]
+
         pin=sql(f"SELECT wallet_invoice_sha256 FROM payment_attempts WHERE pay_row_id={pid}")
         sql(f"UPDATE payment_attempts SET wallet_invoice_sha256=REPEAT('0',64) WHERE pay_row_id={pid}")
         try:
             assert facts([credited('count',1),credited('sum',1,'at_least'),
-                          dict(credited('count',0),negated=True)])==[[None,False],[None,False],[None,False]]
+                          dict(credited('count',0),negated=True),
+                          credited('count',0,payment=other),
+                          dict(credited('count',0,payment=bank),negated=True)])==[
+                              [None,False],[None,False],[None,False],[None,True],[None,False]]
         finally:
             sql(f"UPDATE payment_attempts SET wallet_invoice_sha256='{pin}' WHERE pay_row_id={pid}")
         sql("INSERT INTO pays(hash_id,user_id,type,price,request_date,state) VALUES ('legacy-credit-fixture',2001,'INCREASE_WALLET',50000,1700000000,'approved')")
@@ -369,6 +385,16 @@ case 'credited_activity_fixture':
             assert sql(f"SELECT CONCAT(r.state,':',w.delta_toman) FROM discount_redemptions r JOIN wallet_entries w ON w.id=r.wallet_entry_id WHERE r.wallet_pay_id={pid}")=='consumed:10000'
             assert credited_total()==original_total+100000
             assert facts([credited('sum',original_total+100000)])==[[True,False]]
+            scope={'methods':[method]}
+            tests=[credited('count',1,payment=scope),paid('sum',100000,payment=scope)]
+            expected=[[True,False],[True,False]]
+            if network:
+                tests.extend([credited('count',1,payment=dict(scope,networks=[network])),
+                              credited('count',0,payment=dict(scope,networks=['TRC20'])),
+                              credited('count',1,payment={'networks':[network]})])
+                expected.extend([[True,False],[True,True],[True,False]])
+            assert facts(tests)==expected,(method,facts(tests))
+        cases.append('verified payment and recharge history method network and unknown proof')
         sql(f"UPDATE discounts SET is_active=0 WHERE id={manual}")
         cases.append('all registered manual methods preserve nominal reward and original replay')
         # Unknown prompt delivery cannot arm a typed gift redemption.

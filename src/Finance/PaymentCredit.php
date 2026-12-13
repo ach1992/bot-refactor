@@ -224,7 +224,7 @@ function achbotCreditHistoryJson(string $alias,array $fields,array $asText=[]): 
     return 'JSON_OBJECT('.implode(',',$parts).')';
 }
 
-function achbotVerifiedTopupActivitySource(bool $locked): array {
+function achbotVerifiedReceiptActivitySource(bool $locked,bool $topupOnly): array {
     $pay=achbotCreditHistoryJson('p',['id','user_id','hash_id','price','type','state','payid',
         'checkout_draft_context','checkout_operation_id'],['checkout_draft_context']);
     $attempt=achbotCreditHistoryJson('a',['id','pay_row_id','provider','provider_reference','quote_amount',
@@ -241,8 +241,8 @@ function achbotVerifiedTopupActivitySource(bool $locked): array {
           LEFT JOIN users u ON u.userid=p.user_id
           LEFT JOIN payment_transactions t ON t.id=a.wallet_credit_transaction_id";
     return ['from'=>$from,'owner'=>'p.user_id',
-        'predicate'=>"p.type='INCREASE_WALLET' AND (p.state IN ('paid','approved','auto_cart_approved','paid_with_wallet')
-            OR a.wallet_credit_entry_id IS NOT NULL)",
+        'predicate'=>($topupOnly?"p.type='INCREASE_WALLET' AND ":"")."(p.state IN ('paid','approved','auto_cart_approved','paid_with_wallet')
+            OR a.wallet_credit_entry_id IS NOT NULL)".($topupOnly?"":" AND (a.wallet_credit_entry_id IS NOT NULL OR p.state<>'paid_with_wallet')"),
         'date'=>"TIMESTAMPDIFF(SECOND,'1970-01-01 00:00:00',w.created_at)",'amount'=>'w.delta_toman','quantity'=>'NULL',
         'server'=>'NULL','plan'=>'NULL',
         'evidence'=>"JSON_OBJECT('pay',$pay,'attempt',$attempt,'entry',$entry,'owner',u.id,'transaction',$transaction)"];
@@ -250,16 +250,20 @@ function achbotVerifiedTopupActivitySource(bool $locked): array {
 
 /** A paid-looking historical invoice without original committed credit
  * proof is UNKNOWN, not a positive credit and not a known absence. */
-function achbotVerifiedTopupActivityFact(string $raw): ?int {
+function achbotVerifiedReceiptActivityFact(string $raw,bool $topupOnly): ?array {
     try {
         $proof=json_decode($raw,true,64,JSON_THROW_ON_ERROR);
-        $pay=$proof['pay'];$attempt=$proof['attempt'];$owner=(int)$proof['owner'];
-        if ($pay['type']!=='INCREASE_WALLET' || $pay['checkout_operation_id']!==null ||
-            $attempt['service_operation_id']!==null || $attempt['wallet_funding_result']!=='wallet_only' ||
-            $owner<=0) return null;
+        $pay=$proof['pay']??null;$attempt=$proof['attempt']??null;$owner=(int)($proof['owner']??0);
+        if (!is_array($pay)||!is_array($attempt)||!is_array($proof['entry']??null)||$owner<=0) return null;
+        if ($topupOnly && ($pay['type']!=='INCREASE_WALLET' || $pay['checkout_operation_id']!==null ||
+            $attempt['service_operation_id']!==null || $attempt['wallet_funding_result']!=='wallet_only')) return null;
         $entry=achbotWalletEntryProjection($proof['entry'],$owner,(int)$pay['user_id'],(int)$pay['price']);
         achbotReceiptCreditEvidenceFact($pay,$attempt,$owner,$entry,$proof['transaction']);
-        return (int)$pay['price'];
+        require_once __DIR__.'/PaymentMethodFacts.php';
+        // A historical network may not be representable even though the
+        // method and credit are valid. Preserve the proven amount/method.
+        $method=achbotOriginalReceiptMethodFacts($attempt);
+        return ['amount'=>(int)$pay['price'],'pay_id'=>(int)$pay['id'],'credit_id'=>$entry['id']]+$method;
     } catch (RuntimeException|InvalidArgumentException|JsonException $e) {
         return null;
     }
