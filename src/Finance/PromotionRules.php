@@ -29,13 +29,18 @@ function achbotPromotionRuleConfig(array $rule,int $now): array {
         if (isset($c['segments'])) $c['segments']=achbotAudienceIds($c['segments']);
         return $c;
     }
-    $optional=['scope','segments','volume','days','public_title','public_description','subject_conditions','transaction_conditions','benefit_pattern'];
+    $optional=['scope','segments','volume','days','public_title','public_description','subject_conditions','transaction_conditions','benefit_pattern','subject_limit'];
     if (achbotCommercialAudienceMigrationRequired($rule,$c))
         throw new InvalidArgumentException($mode==='coupon'?'promotion_coupon_audience_migration':'promotion_campaign_audience_migration');
     if ($mode==='coupon' && achbotCouponTargetMigrationRequired($rule))
         throw new InvalidArgumentException('promotion_coupon_target_migration');
     if ($mode==='campaign') $optional[]='authoring';
-    if ($mode==='reward' && (isset($c['days'])||isset($c['volume']))) throw new InvalidArgumentException('promotion_reward_money_only');
+    if ($mode==='reward') {
+        $optional[]='reward_delivery';
+        if (isset($c['days'])||isset($c['volume'])) throw new InvalidArgumentException('promotion_reward_money_only');
+        if (array_key_exists('reward_delivery',$c)&&$c['reward_delivery']!=='per_item')
+            throw new InvalidArgumentException('promotion_reward_delivery');
+    }
     achbotAudienceFields($c,['routes','stack'],$optional);
     foreach (['subject','transaction'] as $domain) if (array_key_exists($domain.'_conditions',$c)) {
         $tree=$c[$domain.'_conditions'];
@@ -60,6 +65,7 @@ function achbotPromotionRuleConfig(array $rule,int $now): array {
         ($mode==='coupon' && in_array('auto_renew',$c['routes'],true)))
         throw new InvalidArgumentException('promotion_rule_routes');
     achbotPromotionValidateRoutes($c['routes'],isset($c['benefit_pattern'])?null:($c['volume']??null),isset($c['benefit_pattern'])?null:($c['days']??null));
+    if (array_key_exists('subject_limit',$c)) achbotAudienceInt($c['subject_limit'],0,2147483647);
     if (array_key_exists('scope',$c)) achbotAudienceOrderScope($c['scope']);
     if (array_key_exists('segments',$c)) $c['segments']=achbotAudienceIds($c['segments']);
     foreach (['volume','days'] as $field) if (array_key_exists($field,$c)) {
@@ -341,6 +347,20 @@ function achbotPromotionEvaluate(mysqli $db,array $rule,int $uid,array $q,array 
             ((int)$rule['can_use']===0?'discount_user_limit':null);
     }
     if ($capacity!==null) {$reason=$capacity;return null;}
+    // Independent subject allowance, not a milestone identity. Evaluate
+    // after global/customer capacity so unknown subject evidence cannot
+    // make an already-exhausted offer appear conditionally available.
+    if (isset($config['subject_limit'])&&($q['kind']??null)!=='BUY') {
+        $subject=achbotPromotionSubjectHistoryContext($db,$q,$uid,['kind'=>'subject_activity','identity'=>'physical'],
+            $locked,$identity,$identityRead);
+        $limit=$config['subject_limit'];
+        $available=$limit===0?false:($subject===null?null:(isset($rule['id'])?
+            achbotDiscountSubjectCapacity($db,$rule,$uid,$subject['identity'],$limit,$locked):true));
+        if ($available!==true) {
+            $uncertain=!$locked&&$available===null;
+            $reason=$uncertain?'promotion_subject_quota_unknown':'discount_user_limit';return null;
+        }
+    }
     $historyValue=null;$subject=null;
     $pattern=$config['benefit_pattern']??[];
     if (achbotBenefitPatternCycle($pattern,$now)===null) {$reason='discount_not_for_service';return null;}
@@ -401,7 +421,8 @@ function achbotPromotionEligibleFact(array $rule,array $terms,array $config,stri
     $selected=achbotBenefitPatternResolve($terms,$q,$historyValue);
     if (isset($config['benefit_pattern'])&&$selected===null) {$detail='promotion_no_effect';return null;}
     if ($mode==='reward') {
-        try {$reward=achbotPromotionCreditAmount($q['price'],achbotBenefitPatternMoney($terms,$selected));}
+        try {$reward=achbotServiceRewardAmount($q,achbotBenefitPatternMoney($terms,$selected),
+            ($config['reward_delivery']??null)==='per_item',$q['quantity']);}
         catch (DomainException $e) {$reason='discount_not_for_service';$detail=$e->getMessage();return null;}
         if ($reward<=0) {$detail='promotion_no_effect';return null;}
         require_once __DIR__.'/PromotionAdministration.php';
@@ -444,6 +465,7 @@ function achbotPromotionQuoteHasSubjectObservation(array $q,string $route): bool
     return false;
 }
 function achbotPromotionConfigNeedsSubject(array $c,bool $nativeOnly=false): bool {
+    if (!$nativeOnly && isset($c['subject_limit'])) return true;
     if (isset($c['subject_conditions'])&&(!$nativeOnly||achbotCommercialConditionNeedsNative($c['subject_conditions']))) return true;
     $basis=achbotBenefitPatternHistory($c);
     return $basis!==null&&$basis['kind']!=='activity'&&(!$nativeOnly||achbotCommercialConditionNeedsNative($basis)||

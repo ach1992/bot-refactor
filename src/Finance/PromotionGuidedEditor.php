@@ -23,7 +23,7 @@ function achbotPromoGuideSections(array $d): array {
             'transaction'=>[achbotMessage('payment.promotions.commercial_transaction'),['transaction']],
             'scope'=>[achbotMessage('payment.campaigns.scope'),['routes','servers','categories','plans']],
             'schedule'=>[achbotMessage('payment.coupons.schedule'),['start','end']],
-            'limits'=>[achbotMessage('payment.coupons.limits'),['remaining','limit','min','cap','stack']]
+            'limits'=>[achbotMessage('payment.coupons.limits'),['remaining','limit','subjectlimit','min','cap','stack']]
         ];
     }
     if (in_array($d['mode'],['campaign','reward'],true)) {
@@ -31,13 +31,14 @@ function achbotPromoGuideSections(array $d): array {
         return [
             'name'=>[achbotMessage('payment.campaigns.name'),['title']],
             'copy'=>[achbotMessage('payment.campaigns.copy'),['publictitle','publicdescription']],
-            'benefits'=>[achbotMessage($reward?'payment.promotions.reward_amount':'payment.campaigns.benefits'),isset($d['config']['benefit_pattern'])?['pattern']:($reward?['money','pattern']:['money','volume','days','pattern'])],
+            'benefits'=>[achbotMessage($reward?'payment.promotions.reward_amount':'payment.campaigns.benefits'),
+                [...(isset($d['config']['benefit_pattern'])?['pattern']:($reward?['money','pattern']:['money','volume','days','pattern'])),...($reward?['rewarddelivery']:[])]],
             'eligibility'=>[achbotMessage('payment.campaigns.eligibility'),['segments']],
             'subject'=>[achbotMessage('payment.promotions.commercial_subject'),['subject']],
             'transaction'=>[achbotMessage('payment.promotions.commercial_transaction'),['transaction']],
             'scope'=>[achbotMessage('payment.campaigns.scope'),['routes','servers','categories','plans']],
             'schedule'=>[achbotMessage('payment.campaigns.schedule'),['start','end']],
-            'limits'=>[achbotMessage('payment.campaigns.limits'),['remaining','limit','min','cap','priority','stack']]
+            'limits'=>[achbotMessage('payment.campaigns.limits'),['remaining','limit','subjectlimit','min','cap','priority','stack']]
         ];
     }
     if (in_array($d['mode'],['gift','topup'],true)) {
@@ -637,6 +638,8 @@ function achbotPromoGuideCommercialFieldAction(array $d,string $field): string {
         'end'=>achbotMessage('payment.campaigns.set_end'),
         'remaining'=>achbotMessage($d['id']===null?'payment.campaigns.set_quota_total':'payment.campaigns.set_quota_remaining'),
         'limit'=>achbotMessage('payment.campaigns.set_limit'),
+        'subjectlimit'=>achbotMessage('payment.promotions.subject_limit'),
+        'rewarddelivery'=>achbotMessage('payment.promotions.reward_delivery'),
         'min'=>achbotMessage($d['mode']==='topup'?'payment.promotions.wallet_min':'payment.campaigns.set_min'),
         'cap'=>achbotMessage($d['mode']==='topup'?'payment.promotions.wallet_cap':'payment.campaigns.set_cap'),
         'priority'=>achbotMessage($d['mode']==='topup'?'payment.promotions.priority':'payment.campaigns.set_priority'),
@@ -677,6 +680,7 @@ function achbotPromoGuideCommercialSettings(mysqli $db,array $e,array $fields,ar
             default=>'payment.campaigns.quota_help'
         }),
             ...(in_array('priority',$fs,true)?[achbotMessage($d['mode']==='topup'?'payment.promotions.wallet_priority_note':'payment.campaigns.priority_help')]:[]),
+            ...(in_array('subjectlimit',$fs,true)?[achbotMessage('payment.promotions.subject_limit_help')]:[]),
             ...(in_array('stack',$fs,true)?[achbotMessage($coupon?'payment.coupons.stack_help':'payment.campaigns.stack_help')]:[])],
         'copy'=>[achbotMessage($coupon?'payment.coupons.copy_help':'payment.campaigns.copy_help')],
         'benefits'=>[]
@@ -944,15 +948,17 @@ function achbotPromoGuideView(mysqli $db,array $e): array {
         $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.customer_groups.back'),'return');
     } elseif ($screen==='choice') {
         $f=$n['field'];$title=$fields[$f]."\n";
+        if ($f==='rewarddelivery') $title.=achbotMessage('payment.promotions.reward_delivery_help')."\n";
         if ($commercial && $f==='stack') $title.=achbotMessage($coupon?'payment.coupons.stack_help':'payment.campaigns.stack_help')."\n";
         $title.=htmlspecialchars(achbotPromotionLiteralExcerpt(achbotPromoGuideValue($db,$d,$f),achbotPromotionMessageRoom($title)),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
         $choices=match($f) {
             'stack'=>['yes'=>achbotMessage('payment.promotions.guide_on'),'no'=>achbotMessage('payment.promotions.guide_off')],
+            'rewarddelivery'=>['full'=>achbotMessage('payment.promotions.reward_delivery_full'),'item'=>achbotMessage('payment.promotions.reward_delivery_item')],
             'money'=>['fixed'=>achbotMessage('payment.promotions.guide_fixed'),'percent'=>achbotMessage('payment.promotions.guide_percent'),'zero'=>achbotMessage('payment.promotions.guide_no_discount')],
             'days','volume'=>['fixed'=>achbotMessage('payment.promotions.guide_fixed'),'percent'=>achbotMessage('payment.promotions.guide_percent'),'multiplier'=>achbotMessage('payment.promotions.guide_multiplier'),'zero'=>achbotMessage('payment.promotions.guide_no_gift'),'unitcap'=>achbotMessage('payment.promotions.guide_cap'),'uncap'=>achbotMessage('payment.promotions.guide_no_cap')],
             'start'=>['now'=>achbotMessage($d['id']===null?'payment.promotions.start_on_activation':'payment.promotions.guide_now'),'exact'=>achbotMessage('payment.promotions.guide_exact_date')],
             'end'=>['exact'=>achbotMessage('payment.promotions.guide_exact_date'),'hours'=>achbotMessage('payment.promotions.guide_hours'),'days'=>achbotMessage('payment.promotions.guide_duration_days'),'unlimited'=>achbotMessage('payment.promotions.guide_no_expiry')],
-            'remaining','limit'=>['number'=>achbotMessage('payment.promotions.guide_number'),'unlimited'=>achbotMessage('payment.promotions.none')],
+            'remaining','limit','subjectlimit'=>['number'=>achbotMessage('payment.promotions.guide_number'),'unlimited'=>achbotMessage('payment.promotions.none')],
             'min','cap'=>['number'=>achbotMessage('payment.promotions.guide_number'),'zero'=>achbotMessage($f==='min'?'payment.promotions.guide_no_min':'payment.promotions.guide_no_cap')],
             'publictitle','publicdescription'=>['text'=>achbotMessage('payment.promotions.edit'),'clear'=>achbotMessage('payment.promotions.guide_clear')],
             default=>throw new LogicException('promotion_field')
@@ -1385,13 +1391,13 @@ function achbotPromoGuideAction(mysqli $db,array &$e,string $action,int $now): b
     } elseif ($screen==='choice' && preg_match('/^choose_([a-z]+)$/D',$action,$m)) {
         $f=$n['field'];$v=$m[1];
         $allowed=match($f) {
-            'stack'=>['yes','no'],'money'=>['fixed','percent','zero'],'volume','days'=>['fixed','percent','multiplier','zero','unitcap','uncap'],
-            'start'=>['now','exact'],'end'=>['exact','hours','days','unlimited'],'remaining','limit'=>['number','unlimited'],
+            'rewarddelivery'=>['full','item'],'stack'=>['yes','no'],'money'=>['fixed','percent','zero'],'volume','days'=>['fixed','percent','multiplier','zero','unitcap','uncap'],
+            'start'=>['now','exact'],'end'=>['exact','hours','days','unlimited'],'remaining','limit','subjectlimit'=>['number','unlimited'],
             'min','cap'=>['number','zero'],'publictitle','publicdescription'=>['text','clear'],default=>[]
         };
         if ($f==='money' && in_array($d['mode'],['gift','topup','reward'],true)) $allowed=$d['mode']==='gift'?['fixed']:['fixed','percent'];
         if (!in_array($v,$allowed,true)) throw new DomainException('promotion_editor_stale');
-        if ($f==='stack' && $commercial) {
+        if ($f==='rewarddelivery'||($f==='stack' && $commercial)) {
             $d=achbotPromotionEditorApply($d,$f,$v,$now);$n=['screen'=>'section','section'=>$n['section']];$write=true;
         } elseif (in_array($v,['zero','now','unlimited','clear','uncap'],true)) {
             if ($v==='uncap') unset($d['config'][$f]['cap']);

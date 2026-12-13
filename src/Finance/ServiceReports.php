@@ -298,13 +298,7 @@ function achbotServiceResolutionEvidenceLocked(mysqli $db,array $op,array $quote
     $id=(int)$op['id'];$q=$quote['request'];$uid=(int)$op['userid'];
     $kind=$op['resolution_kind'];
     ['amount'=>$amount,'retained'=>$retained,'cancelled'=>$count]=achbotServiceResolutionShape($op,$q);
-    $owner=achbotWalletLockOwnerLocked($db,$uid);
-    achbotServiceVerifyFundingLocked($db,$op,$owner);
-    if ($amount>0) {
-        $entry=achbotWalletFindEntryLocked($db,$owner['id'],$uid,'service_refund',(string)$id,0,$amount);
-        if (!$entry || $entry['id']!==(int)$op['refund_entry_id'] || $entry['actor']!==(int)$op['resolved_by'])
-            throw new RuntimeException('service_resolution_refund_evidence');
-    } elseif ($op['refund_entry_id']!==null) throw new RuntimeException('service_resolution_unexpected_credit');
+    achbotServiceResolutionMoneyLocked($db,$op,$quote);
     $funding=achbotServiceReportFundingLocked($db,$op,$quote);
     $states=achbotDiscountVerifyStateLocked($db,$op,$quote,
         $kind==='refunded' && $retained===0 && $amount===$q['price']?['consumed','restored']:'consumed');

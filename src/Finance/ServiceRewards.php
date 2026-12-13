@@ -44,7 +44,8 @@ function achbotServiceRewardQuoteFact(array $q,int $uid,bool $automatic=false): 
         throw new RuntimeException('service_reward_original_terms');
     $base=achbotServiceRewardBase($q);
     $selected=achbotBenefitPatternOriginalSelection($terms,$base,$f['pattern']??null);
-    if (achbotPromotionCreditAmount($q['price'],achbotBenefitPatternMoney($terms,$selected))!==$f['reward'])
+    if (achbotServiceRewardAmount($q,achbotBenefitPatternMoney($terms,$selected),
+        ($c['reward_delivery']??null)==='per_item',$q['quantity'])!==$f['reward'])
         throw new RuntimeException('service_reward_original_amount');
     achbotBenefitAwardKey($f,$uid);
     $payment=$automatic?achbotSelectedPaymentMethodFacts('wallet',null):($q['_payment']??$q['policy']['service_payment']??null);
@@ -70,41 +71,87 @@ function achbotServiceRewardRevalidateLocked(mysqli $db,int $uid,array &$q,array
     return $f;
 }
 
-/** The existing redemption journal keeps service credits held until
- * posted. Ordinary discount consumption at funding does not consume
- * this reward. A NULL cadence key still has unique operation+rule. */
-function achbotServiceRewardClaimLocked(mysqli $db,array $op,array $quote): ?array {
+/** NULL means not yet terminal; zero means terminal without an award.
+ * Partial resolution is not promoted to a full-success history event.
+ * The selected original tier, rate and cap stay pinned. */
+function achbotServiceRewardEarnedAmount(array $op,array $quote,array $fact): ?int {
+    $q=$quote['request'];
+    if ($op['resolution_kind']!==null) {
+        if (($fact['terms']['config']['reward_delivery']??null)!=='per_item'||$op['kind']!=='BUY'||
+            $op['resolution_kind']!=='refunded') return 0;
+        require_once __DIR__.'/../Services/ResolutionFacts.php';
+        $shape=achbotServiceResolutionShape($op,$q);
+        $selected=achbotBenefitPatternOriginalSelection($fact['terms'],achbotServiceRewardBase($q),$fact['pattern']??null);
+        return achbotServiceRewardAmount($q,achbotBenefitPatternMoney($fact['terms'],$selected),true,$shape['retained']);
+    }
+    if ($op['stage']==='cancelled') return 0;
+    if ($op['stage']!=='completed') return null;
+    if ($op['refund_entry_id']!==null||(int)$op['cancelled_count']!==0||
+        (int)$op['successful_at_us']<=0) throw new RuntimeException('service_reward_success_missing');
+    return $fact['reward'];
+}
+/** Verify the retained prefix using the same authenticated original
+ * delivery evidence as terminal resolution reports. No current order or
+ * provider observation is needed; later delivery compaction is supported. */
+function achbotServiceRewardPartialEvidenceLocked(mysqli $db,array $op,array $quote): void {
+    require_once __DIR__.'/../Services/ResolutionFacts.php';
+    require_once __DIR__.'/DeliveryRetention.php';
+    $shape=achbotServiceResolutionMoneyLocked($db,$op,$quote);
+    if ($shape['retained']<=0||$op['kind']!=='BUY'||$op['resolution_kind']!=='refunded')
+        throw new RuntimeException('service_reward_partial_missing');
+    $s=achbotProviderStatement($db,'SELECT * FROM payment_delivery_intents WHERE service_operation_id=? ORDER BY ordinal FOR UPDATE','i',[(int)$op['id']]);
+    $lines=$s->get_result()->fetch_all(MYSQLI_ASSOC);$s->close();
+    if (count($lines)!==$shape['retained']) throw new RuntimeException('service_reward_partial_lines');
+    foreach ($lines as $i=>$d) achbotServiceDeliveryHistoricalEvidenceLocked($db,$op,$quote,$d,$i+1,false);
+}
+/** The existing journal amount is the reserved maximum until terminal
+ * outcome; for an explicit partial award it becomes the exact earned
+ * amount in the SAME terminal transaction. The sealed quote always
+ * preserves the original advertised maximum and its rule/revision.
+ * A NULL cadence key still has unique operation+rule. */
+function achbotServiceRewardClaimLocked(mysqli $db,array $op,array $quote,bool $finalizing=false): ?array {
     $uid=(int)$op['userid'];$automatic=$op['command_kind']==='automatic_renewal';
     $f=achbotServiceRewardQuoteFact($quote['request'],$uid,$automatic);
     if ($f===null) return null;
     $rule=achbotPromotionAdminRule($db,$f['id'],'reward',true);
     $r=achbotProviderRow($db,'SELECT * FROM discount_redemptions WHERE discount_id=? AND service_operation_id=? FOR UPDATE',
         'ii',[$f['id'],(int)$op['id']]);
-    if (!$rule||!$r||(int)$r['userid']!==$uid||(int)$r['service_reward_toman']!==$f['reward']||
-        !in_array($r['state'],['held','consumed','released'],true)||
+    if (!$rule||!$r||(int)$r['userid']!==$uid||!in_array($r['state'],['held','consumed','released'],true)||
         ($r['state']==='consumed')!==($r['wallet_entry_id']!==null))
         throw new RuntimeException('service_reward_original_claim');
-    $success=$op['stage']==='completed'&&$op['resolution_kind']===null&&$op['successful_at_us']!==null;
+    $earned=$finalizing?null:achbotServiceRewardEarnedAmount($op,$quote,$f);
+    $amount=$earned>0?$earned:$f['reward'];
     $states=match($r['state']) {
         'consumed'=>['earned'],
         'released'=>['released'],
-        'held'=>$success?['earned']:['reserved']
+        'held'=>$earned>0?['earned']:['reserved']
     };
+    if ((int)$r['service_reward_toman']!==$amount ||
+        ($r['state']==='consumed'&&($finalizing||!($earned>0))) ||
+        (!$finalizing&&(($earned===0&&$r['state']!=='released')||
+            ($earned!==0&&$r['state']==='released'))))
+        throw new RuntimeException('service_reward_original_state');
     achbotDiscountVerifyAward($f,$uid,$r,$states);
-    if ($r['state']==='consumed'&&!$success) throw new RuntimeException('service_reward_original_state');
     return [$rule,$r,$f];
 }
-/** Called by both service completion paths and by terminal resolution in
- * their owning transaction. Do not perform a credit or transport here.
- * For a normal completion the final success clock commits immediately
- * after this transition. An unearned terminal operation releases quota. */
+/** Called by both normal completion paths and terminal resolution in
+ * their owning transaction. Never post a credit or perform transport.
+ * Full success is committed immediately after this transition. */
 function achbotServiceRewardFinalizeLocked(mysqli $db,array $op,array $quote,bool $earned): void {
-    $claim=achbotServiceRewardClaimLocked($db,$op,$quote);
+    $claim=achbotServiceRewardClaimLocked($db,$op,$quote,true);
     if ($claim===null) return;
     [, $r,$f]=$claim;$uid=(int)$op['userid'];
-    if ($earned) {
+    $amount=$earned?$f['reward']:achbotServiceRewardEarnedAmount($op,$quote,$f);
+    if ($amount>0) {
         if ($r['state']!=='held') throw new RuntimeException('service_reward_original_state');
+        if (!$earned) achbotServiceRewardPartialEvidenceLocked($db,$op,$quote);
         achbotDiscountAwardStateLocked($db,$r,$f,$uid,'earned');
+        if ($amount!==$f['reward']) {
+            $s=achbotProviderStatement($db,"UPDATE discount_redemptions SET service_reward_toman=? WHERE id=? AND state='held' AND service_reward_toman=?",
+                'iii',[$amount,(int)$r['id'],$f['reward']]);
+            $n=$s->affected_rows;$s->close();
+            if ($n!==1) throw new RuntimeException('service_reward_partial_amount_write');
+        }
         return;
     }
     if ($r['state']==='released') return;
@@ -116,18 +163,16 @@ function achbotServiceRewardFinalizeLocked(mysqli $db,array $op,array $quote,boo
     if ($n!==1) throw new RuntimeException('service_reward_release_write');
 }
 
-/** Verify the original complete local service and exact debit in the same
- * transaction as posting. No live Native calls, no provider replay. The
- * success marker belongs to the verified finalizer, not payment receipt or
- * partial operator closure. */
-function achbotServiceRewardSuccessLocked(mysqli $db,array $op,array $quote,array $owner,array $fact): void {
-    if ($op['stage']!=='completed'||$op['resolution_kind']!==null||$op['refund_entry_id']!==null||
-        (int)$op['cancelled_count']!==0||$op['successful_at_us']===null||
-        (int)$op['successful_at_us']<=0||(int)$op['user_row_id']!==$owner['id']||
+/** Verify the original service and exact debit/refund in the same
+ * transaction as posting. No live Native calls or service replay. */
+function achbotServiceRewardSuccessLocked(mysqli $db,array $op,array $quote,array $owner,array $fact): int {
+    $amount=achbotServiceRewardEarnedAmount($op,$quote,$fact);
+    if (!($amount>0)||(int)$op['user_row_id']!==$owner['id']||
         !in_array($op['command_kind'],['checkout','automatic_renewal'],true))
         throw new RuntimeException('service_reward_success_missing');
     achbotServiceVerifyFundingLocked($db,$op,$owner);
     if ((int)$op['price_toman']!==$fact['base']) throw new RuntimeException('service_reward_original_amount');
+    if ($op['resolution_kind']!==null) achbotServiceRewardPartialEvidenceLocked($db,$op,$quote);
     require_once __DIR__.'/ServiceReports.php';
     $funding=achbotServiceReportFundingLocked($db,$op,$quote);
     if ($op['command_kind']==='checkout'&&$funding['receipt']===null) {
@@ -141,6 +186,7 @@ function achbotServiceRewardSuccessLocked(mysqli $db,array $op,array $quote,arra
     if (achbotServiceRewardQuoteFact(array_replace($q,['_payment'=>$actual]),(int)$op['userid'],
         $op['command_kind']==='automatic_renewal')!==$fact)
         throw new RuntimeException('service_reward_original_fact');
+    return $amount;
 }
 /** Independent local settlement. It owns the same Wallet lock, rule
  * quota, original journal and report outbox as top-up/gift credits. */
@@ -151,14 +197,16 @@ function achbotServiceRewardSettleLocked(mysqli $db,int $uid,int $id,int $primar
     if ($claim===null) return null;
     [$rule,$row,$fact]=$claim;
     if ($row['state']==='released') return ['status'=>'released','bonus'=>$fact['reward']];
-    achbotServiceRewardSuccessLocked($db,$op,$quote,$owner,$fact);
-    $result=achbotWalletPromotionPostLocked($db,$rule,$row,$owner,$fact['reward'],'wallet_service_reward',0,$primary);
+    if (achbotServiceRewardEarnedAmount($op,$quote,$fact)===null)
+        return ['status'=>'reserved','bonus'=>$fact['reward']];
+    $amount=achbotServiceRewardSuccessLocked($db,$op,$quote,$owner,$fact);
+    $result=achbotWalletPromotionPostLocked($db,$rule,$row,$owner,$amount,'wallet_service_reward',0,$primary);
     if ($row['state']==='held'&&$result['status']==='credited') {
         $entry=$result['entry'];$e=achbotWalletReportEntryLocked($db,$entry['id']);
         $context=achbotWalletReportContextLocked($db,$e);
         achbotFollowupStoreLocked($db,null,null,'wallet_movement','customer','send',(string)$uid,null,$context['fingerprint'],[
             'text'=>achbotMessageHtml('wallet_promotion.service_reward_credited',[
-                'bonus'=>number_format($fact['reward']),'balance'=>number_format($entry['after'])]),
+                'bonus'=>number_format($amount),'balance'=>number_format($entry['after'])]),
             'keys'=>null,'mode'=>'HTML'],$entry['id']);
     }
     return $result;
@@ -185,7 +233,7 @@ function achbotServiceRewardRecoverBatch(mysqli $db,int $primary,int $limit): in
         JOIN service_operations o ON o.id=r.service_operation_id
         JOIN users u ON u.id=o.user_row_id AND u.userid=r.userid
         WHERE r.state='held' AND r.service_reward_toman IS NOT NULL AND o.stage='completed'
-          AND o.successful_at_us IS NOT NULL AND o.resolution_kind IS NULL
+          AND (o.successful_at_us IS NOT NULL AND o.resolution_kind IS NULL OR o.kind='BUY' AND o.resolution_kind='refunded')
           AND r.service_reward_toman<=2147483647-u.wallet
         ORDER BY r.id LIMIT ?",'i',[$limit]);
     $rows=$q->get_result()->fetch_all(MYSQLI_ASSOC);$q->close();$done=0;

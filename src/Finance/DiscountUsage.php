@@ -214,6 +214,45 @@ function achbotDiscountCapacityLocked(mysqli $db,array $rule,int $uid,bool $lock
     return achbotDiscountUserCapacity($limit,$used,$grant);
 }
 
+/** Independent managed-subscription capacity. Purchases create new
+ * subscriptions and retain the ordinary operation/customer allowance.
+ * For an existing subscription, both holds and consumed uses of the
+ * same physical incarnation count. Never infer identity from a name or
+ * current mutable order. The rule lock and current owner lock already
+ * serialize all conflicting admissions/transitions. */
+function achbotDiscountSubjectCapacity(mysqli $db,array $rule,int $uid,array $identity,int $limit,bool $locked): ?bool {
+    if ($limit<0) return true;
+    if ($limit===0) return false;
+    require_once __DIR__.'/../Services/SubjectFacts.php';
+    $s=achbotProviderStatement($db,"SELECT o.quote_payload,o.quote_sha256,o.userid,o.subject_order_id,o.kind,
+            o.user_row_id,o.target_server_id,r.service_operation_id
+        FROM discount_redemptions r FORCE INDEX (idx_discount_user_quota)
+        JOIN service_operations o ON o.id=r.service_operation_id
+        WHERE r.discount_id=? AND r.userid=? AND r.state IN ('held','consumed') AND o.subject_order_id>0".
+        ($locked?' FOR UPDATE':''),'ii',[(int)$rule['id'],$uid]);
+    $used=0;$unknown=false;
+    try {
+        foreach ($s->get_result() as $row) {
+            try {
+                if ((int)$row['userid']!==$uid||$row['kind']==='BUY'||
+                    !hash_equals($row['quote_sha256'],hash('sha256',$row['quote_payload']))) {$unknown=true;continue;}
+                $original=json_decode($row['quote_payload'],true,512,JSON_THROW_ON_ERROR);
+                $q=$original['request']??null;
+                if (!is_array($q)||($q['order_id']??null)!==(int)$row['subject_order_id']||
+                    ($q['server_id']??null)!==(int)$row['target_server_id']||($q['kind']??null)!==$row['kind']||
+                    !is_array($original['target']??null)) {$unknown=true;continue;}
+                $historical=achbotServiceSubjectHistoryIdentity($original['target']);
+                if ($historical===null) {$unknown=true;continue;}
+                if ($historical===$identity && ++$used>=$limit) return false;
+            } catch (InvalidArgumentException|JsonException|DomainException|RuntimeException $e) {
+                if ($e instanceof AchbotProviderStorageException) throw $e;
+                $unknown=true;
+            }
+        }
+    } finally {$s->close();}
+    return $unknown?null:true;
+}
+
 /** Observe a bounded page of independent customers in the caller's one
  * read-only snapshot. No counter is reserved or assigned to a request.
  * Aggregate the same indexed journal/grant facts once per rule and page. */
@@ -311,10 +350,10 @@ function achbotDiscountVerifyStateLocked(mysqli $db,array $op,array $quote,strin
     }
     if (isset($quote['request']['policy']['service_reward'])) {
         require_once __DIR__.'/ServiceRewards.php';
-        [, $reward]=achbotServiceRewardClaimLocked($db,$op,$quote);
-        $terminal=($op['stage']??null)==='cancelled'||($op['resolution_kind']??null)!==null;
-        $allowed=$terminal?['released']:(($op['stage']??null)==='completed'?['held','consumed']:['held']);
-        if (!in_array($reward['state'],$allowed,true)) throw new RuntimeException('service_reward_original_state');
+        // Independent reward finality can be earned and pending after
+        // an explicitly eligible partial resolution. Its own exact claim
+        // validator, not the immediate-discount state, owns this check.
+        achbotServiceRewardClaimLocked($db,$op,$quote);
     }
     return $states;
 }

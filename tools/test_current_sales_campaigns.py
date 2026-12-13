@@ -555,12 +555,17 @@ def verify_campaigns():
         r=run(text='1000 | 12% 200')
         pattern=dict(kind='tiers',metric='price',tiers=[dict(threshold=1000,effects=dict(money=dict(type='percent',amount=12,cap=200)))])
         assert state()['draft']['config']['benefit_pattern']==pattern,r
-        r=tap(r,'return','home','preview')
+        r=tap(r,'return','field_rewarddelivery','choose_item','home','section_limits','field_subjectlimit','choose_number')
+        r=run(text='۲')
+        assert state()['draft']['config']['reward_delivery']=='per_item',r
+        assert state()['draft']['config']['subject_limit']==2,r
+        r=tap(r,'home','preview')
         assert business()==before and 'confirm' in actions(r),r
         assert message('payment.promotions.reward_policy_help') in rich(r),rich(r)
         r=tap(r,'confirm')
         reward_id=int(sql("SELECT id FROM discounts WHERE title='Service reward fixture' AND rule_mode='reward' AND is_active=1"))
-        assert json.loads(sql(f"SELECT rule_config FROM discounts WHERE id={reward_id}"))['benefit_pattern']==pattern
+        saved=json.loads(sql(f"SELECT rule_config FROM discounts WHERE id={reward_id}"))
+        assert saved['benefit_pattern']==pattern and saved['reward_delivery']=='per_item' and saved['subject_limit']==2,saved
         r=run(callback=f'promoView_reward_{reward_id}')
         r=follow(r,'promoReport_')
         assert controls(r),r

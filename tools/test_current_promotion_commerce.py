@@ -751,7 +751,7 @@ def main():
         assert run('promotion_domain')['events']==[['typed_domain',True]]
         cases.append('typed_promotion_commands_actor_instance_revision_replay_and_role')
         home=admin(callback='promoHome')
-        assert set(buttons(home))=={'discount_codes','promoList_campaign_0','promoList_gift_0','promoList_topup_0','promoList_segment_0','promoList_report_0','promoDrafts_0','managePanel','broadcastRootMarketing'},home
+        assert set(buttons(home))=={'discount_codes','promoList_campaign_0','promoList_gift_0','promoList_topup_0','promoList_reward_0','promoList_segment_0','promoList_report_0','promoDrafts_0','managePanel','broadcastRootMarketing'},home
         assert not buttons(admin(actor=2003,callback='promoEdit_campaign_0'))
         # A valid maximum-length public value must remain fully inspectable and
         # editable. Search keeps the original predicate and message budget.

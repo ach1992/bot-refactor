@@ -141,9 +141,10 @@ use the normal activation owner.
   Recharge earns the identity on verified original principal even if
   credit recovery remains pending. Post-success service Wallet cashback
   uses the same cadence and verified history, including the projected
-  final net service debit for a spending-sum tier. Additional quota,
-  explicit partial-delivery policies and cashback-specific progress/presets
-  are tracked separately in the combined work item.
+  final net service debit for a spending-sum tier. Managed-subscription
+  quota and optional verified-item partial-delivery rewards reuse the
+  same journal. Cashback-specific progress, presets and read-only quote
+  parity are tracked separately in the combined work item.
 - Routes: `standard`, `custom`, `renew`, `volume`, `day`, `auto_renew`
   (campaign only); toggle each route or select all explicitly. Standard covers
   ordinary and representative single/bulk buys. A paid add-on may grant
@@ -1108,11 +1109,33 @@ existing outbox notification. A post-success credit failure or Wallet
 overflow leaves the earned claim available for payment-maintenance
 recovery without repeating Native service work. Unfunded cancellation,
 definitive failure and nonqualifying terminal resolution release the
-unearned hold. This implementation awards only full original success;
-the separately approved optional per-verified-item partial policy is
-not implemented in this increment. Reports distinguish reserved before
-success, earned but pending credit, actually credited, released and
-unknown evidence. No automatic clawback or retroactive payout.
+unearned hold. Full original success is the default. With the explicit
+`reward_delivery=per_item` rule option, verified retained BUY items can
+earn a reward on terminal partial resolution. The original tier and cap
+remain pinned; fixed amounts multiply by the retained item count and
+percentages use the exact retained allocated debit after the proven
+refund. The cap and allowance apply once per original operation, not once
+per item. The sealed quote preserves the maximum promise; the existing
+redemption amount records the exact earned amount in the terminal
+transaction. Missing or inconsistent original evidence cannot earn a
+partial reward. Partial resolution does not become a full-success event
+in the historical qualification stream. Actual credit is independently
+recoverable after resolution, without repeating the service or refund.
+
+An optional `subject_limit` on campaign, coupon or reward rules limits
+managed renewals and extensions for each beneficiary and verified physical
+subscription incarnation, independently of whole-rule and customer
+allowances. Held and consumed journal entries count; released and restored
+entries do not. The verified original target identity, not a mutable
+subscription alias, determines the scope. Unset is unlimited, zero
+disallows the scoped offer, and insufficient identity evidence is not an
+empty usage history. New purchases continue to use the whole-rule and
+customer allowances. This limits eligibility for the optional benefit,
+not ordinary service access.
+
+Reports distinguish reserved before success, earned but pending credit,
+actually credited, verified partial resolution, released and unknown
+evidence. No automatic clawback or retroactive payout.
 
 ## Upgrade and validation
 

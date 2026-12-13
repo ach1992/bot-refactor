@@ -826,6 +826,7 @@ function achbotCheckoutAdmitDraftLocked(mysqli $db,array $pay,string $method,?ar
     if (isset($q['policy']['service_reward'])) {
         $rewardPlan=achbotProviderRow($db,'SELECT * FROM server_plans WHERE id=? FOR UPDATE','i',[$q['plan_id']]);
         if (!$rewardPlan) throw new DomainException('discount_quote_changed');
+        if (!$facts) achbotCheckoutPromotionBaseLocked($db,$pay,$q,$rewardPlan);
         $facts[]=achbotServiceRewardRevalidateLocked($db,$uid,$q,$rewardPlan);
     }
     achbotServicePaymentCommitLocked($db,$original,$pay);

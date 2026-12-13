@@ -179,6 +179,8 @@ SERVICE_REQUIRED_CASES = {
         'candidate_milestone_original_reservation_and_success',
         'service_reward_net_debit_milestone_independent_credit_recovery',
         'service_reward_actual_receipt_cancel_release_and_retry',
+        'service_reward_subject_quota_hold_release_consumption',
+        'service_reward_partial_item_exact_refund_and_credit_recovery',
         'service_reward_automatic_renewal_verified_net_debit',
         'retained_history_tiers_customer_and_subject',
         'same_subscription_history_actual_quote_admission_continuity',

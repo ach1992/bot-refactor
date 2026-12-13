@@ -25,3 +25,19 @@ function achbotServiceResolutionShape(array $op,array $q): array {
         achbotServiceUnretainedAmount($q['price'],$q['quantity'],$retained):$q['price']);
     return ['amount'=>$amount,'retained'=>$retained,'cancelled'=>$count];
 }
+
+/** Verify the original terminal refund without entering report/award
+ * projection (which itself depends on this financial evidence). */
+function achbotServiceResolutionMoneyLocked(mysqli $db,array $op,array $quote): array {
+    $id=(int)$op['id'];$uid=(int)$op['userid'];
+    $shape=achbotServiceResolutionShape($op,$quote['request']);
+    $amount=$shape['amount'];
+    $owner=achbotWalletLockOwnerLocked($db,$uid);
+    achbotServiceVerifyFundingLocked($db,$op,$owner);
+    if ($amount>0) {
+        $entry=achbotWalletFindEntryLocked($db,$owner['id'],$uid,'service_refund',(string)$id,0,$amount);
+        if (!$entry || $entry['id']!==(int)$op['refund_entry_id'] || $entry['actor']!==(int)$op['resolved_by'])
+            throw new RuntimeException('service_resolution_refund_evidence');
+    } elseif ($op['refund_entry_id']!==null) throw new RuntimeException('service_resolution_unexpected_credit');
+    return $shape;
+}

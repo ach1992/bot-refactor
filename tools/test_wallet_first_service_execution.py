@@ -1976,11 +1976,98 @@ def main():
                     for stage in ('applied','completed'):step(mode,mop,stage)
                     assert claim(mop,mrid)=='consumed:earned:11:1'
                     assert sql(f"SELECT COUNT(*) FROM wallet_entries WHERE source_kind='wallet_service_reward' AND userid={uid} AND delta_toman=11")=='1'
+                    sql(f"UPDATE discounts SET is_active=0 WHERE id={mrid}")
+                    # One managed subscription allowance, independent of the customer allowance.
+                    order=int(sql(f"SELECT order_id FROM service_effects WHERE source_kind='service_operation' AND source_ref='{op}'"))
+                    other=int(sql(f"SELECT order_id FROM service_effects WHERE source_kind='service_operation' AND source_ref='{mop}'"))
+                    for oid in (order,other):
+                        native(oid)['expire']=int(time.time())+7200
+                    srid,_=rule('reward','subject-quota',dict(routes=['renew'],stack=True,scope=dict(plans=[7]),subject_limit=1),7)
+                    def renew(label,oid):
+                        h=mode+'-reward-renew-'+label
+                        pid=php(mode,'checkout_insert',hash=h,type='RENEW_ACCOUNT',price=100,actor=uid,order=oid)
+                        assert pid>0,(pid,last_diagnostics)
+                        return pid,h
+                    first,fh=renew('reserve',order)
+                    assert view(first)['service_reward']['reward']==7
+                    assert php(mode,'checkout_manual',pay=first,actor=uid,submit=True)
+                    firstop=int(sql(f"SELECT checkout_operation_id FROM pays WHERE id={first}"))
+                    assert claim(firstop,srid)=='held:none:7:0'
+                    second,sh=renew('held',order)
+                    assert 'service_reward' not in view(second)
+                    independent,ih=renew('other',other)
+                    assert view(independent)['service_reward']['reward']==7
+                    assert php(mode,'checkout_reject',hash=fh,pay=first,owner=uid)
+                    assert claim(firstop,srid)=='released:none:7:0'
+                    again,ah=renew('after-release',order)
+                    assert view(again)['service_reward']['reward']==7
+                    rr=php(mode,'checkout_wallet',hash=ah,actor=uid)
+                    assert rr['status']=='funded',rr
+                    renewop=rr['operation']
+                    for stage in ('progressed','progressed','applied','completed'):step(mode,renewop,stage)
+                    assert claim(renewop,srid)=='consumed:none:7:1'
+                    blocked,bh=renew('consumed',order)
+                    assert 'service_reward' not in view(blocked)
+                    independent,ih=renew('other-after-consumed',other)
+                    assert view(independent)['service_reward']['reward']==7
+                    sql(f"UPDATE discounts SET is_active=0 WHERE id={srid}")
+                    # A partial bulk purchase earns only explicitly authorized retained items.
+                    prev_states=sql("SELECT value FROM setting WHERE type='BOT_STATES'")
+                    prev_agent=sql(f"SELECT CONCAT(is_agent,':',IFNULL(discount_percent,'')) FROM users WHERE userid={uid}")
+                    try:
+                        sql("UPDATE setting SET value=JSON_SET(value,'$.agencyState','on','$.sellState','on') WHERE type='BOT_STATES'")
+                        sql(f"""UPDATE users SET is_agent=1,discount_percent='{{"normal":0}}' WHERE userid={uid}""")
+                        bulk_campaign,_=rule('campaign','bulk-price',cfg,200)
+                        for per_item,label in ((True,'partial'),(False,'full-only')):
+                            config=dict(cfg,reward_delivery='per_item') if per_item else cfg
+                            partial_pattern=dict(kind='tiers',metric='price',tiers=[dict(threshold=0,effects=dict(money=dict(type='percent',amount=50,cap=45)))])
+                            pr,_=rule('reward',label,dict(config,benefit_pattern=partial_pattern),0,quota=2)
+                            h=mode+'-reward-bulk-'+label
+                            pid=php(mode,'checkout_insert',hash=h,type='BUY_SUB',price=300,actor=uid,quantity=3,agent_bought=1)
+                            assert pid>0,(pid,last_diagnostics)
+                            c=view(pid);assert c['service_reward']['base']==100 and c['service_reward']['reward']==45,c
+                            before=balance()
+                            funded=php(mode,'checkout_wallet',hash=h,actor=uid)
+                            assert funded['status']=='funded',funded
+                            po=funded['operation']
+                            assert balance()==before-100
+                            step(mode,po,'applied');step(mode,po,'progressed')
+                            faults.append('get_unavailable');step(mode,po,'pending','pg_vendor_unavailable')
+                            plan=php(mode,'resolution_preview',id=po,decision='refunded')
+                            assert plan['refund']==66 and plan['cancel_count']==2,plan
+                            sql("CREATE TRIGGER fixture_partial_cashback_fail BEFORE INSERT ON wallet_entries FOR EACH ROW SET NEW.delta_toman=IF(NEW.source_kind='wallet_service_reward',0,NEW.delta_toman)")
+                            try:
+                                resolved=php(mode,'resolve',id=po,decision='refunded',token=plan['token'])
+                                assert resolved==dict(status='refunded',refund=66,retained=1,cancelled=2),resolved
+                            finally:sql("DROP TRIGGER fixture_partial_cashback_fail")
+                            assert balance()==before-34
+                            assert sql(f"SELECT successful_at_us IS NULL FROM service_operations WHERE id={po}")=='1'
+                            report=php(mode,'promotion_report',rule=pr)
+                            if per_item:
+                                assert claim(po,pr)=='held:none:17:0'
+                                assert report['partial']==1 and report['completed']==0 and report['pending']==17 and report['net']==34 and report['unknown']==0,report
+                                wire=len(requests)
+                                assert php(mode,'service_reward_recover')>=1
+                                assert len(requests)==wire and balance()==before-17 and claim(po,pr)=='consumed:none:17:1'
+                                report=php(mode,'promotion_report',rule=pr)
+                                assert report['partial']==1 and report['completed']==0 and report['bonus']==17 and report['pending']==0 and report['unknown']==0,report
+                                assert php(mode,'service_reward_settle',id=po,actor=uid)['status']=='credited' and balance()==before-17
+                            else:
+                                assert claim(po,pr)=='released:none:45:0'
+                                assert report['partial']==0 and report['completed']==0 and report['bonus']==0 and report['unknown']==0,report
+                            assert php(mode,'resolve',id=po,decision='refunded',token=plan['token'])['status']=='stale'
+                            sql(f"UPDATE discounts SET is_active=0 WHERE id={pr}")
+                    finally:
+                        sql("UPDATE setting SET value='"+prev_states.replace("'","''")+"' WHERE type='BOT_STATES'")
+                        ag,discount=prev_agent.split(':',1)
+                        sql(f"UPDATE users SET is_agent={ag},discount_percent='"+discount.replace("'","''")+f"' WHERE userid={uid}")
                 finally:
                     if ids:sql("UPDATE discounts SET is_active=0 WHERE id IN ("+','.join(map(str,ids))+")")
                     sql(f"UPDATE server_plans SET price={old_price} WHERE id=7")
                 cases.append(mode+'_service_reward_net_debit_milestone_independent_credit_recovery')
                 cases.append(mode+'_service_reward_actual_receipt_cancel_release_and_retry')
+                cases.append(mode+'_service_reward_subject_quota_hold_release_consumption')
+                cases.append(mode+'_service_reward_partial_item_exact_refund_and_credit_recovery')
 
             def subject_history_cases(mode):
                 def subscription(suffix):

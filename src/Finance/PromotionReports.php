@@ -94,7 +94,7 @@ function achbotPromotionReportSnapshot(mysqli $db,int $id,?int $since,?int $unti
     $result=['held'=>0,'consumed'=>0,'released'=>0,'restored'=>0,'unknown'=>0,'funded'=>0,'completed'=>0,
         'recorded'=>0,'acknowledged'=>0,'base'=>0,'saving'=>0,'paid'=>0,'refunded'=>0,'net'=>0,
         'volume'=>0,'days'=>0,'recorded_volume'=>0,'recorded_days'=>0,'unique'=>0,'audience_unknown'=>0];
-    if ($reward) $result+=['bonus'=>0,'pending'=>0,'promised'=>0];
+    if ($reward) $result+=['bonus'=>0,'pending'=>0,'promised'=>0,'partial'=>0];
     $customers=[];
     $cursor=0;
     do {
@@ -119,13 +119,21 @@ function achbotPromotionReportSnapshot(mysqli $db,int $id,?int $since,?int $unti
                 ++$result[$row['usage_state']];
                 if ($attribution===null) ++$result['audience_unknown'];
                 if ($reward) {
-                    $state=$row['usage_state'];$amount=$fact['reward'];
+                    $state=$row['usage_state'];$expected=achbotServiceRewardEarnedAmount($row,$quote,$fact);
+                    $amount=$expected>0?$expected:$fact['reward'];
                     if ((int)$row['service_reward_toman']!==$amount ||
                         !in_array($state,['held','released','consumed'],true))
                         throw new DomainException('promotion_report_reward');
                     $money=achbotServiceConversionMoneyFacts($row,$quote);
                     $success=achbotServiceFullSuccessFact($row);
-                    $earned=$success!==null&&$success['successful_at_us']!==null&&$success['net']===$fact['base'];
+                    $full=$success!==null&&$success['successful_at_us']!==null&&$success['net']===$fact['base'];
+                    $earned=$expected>0;
+                    if ($earned&&!$full) {
+                        $shape=achbotServiceResolutionShape($row,$quote['request']);
+                        if ($money['funded']!==1||$shape['amount']!==$money['refunded']||
+                            $shape['retained']!==(int)$row['recorded'])
+                            throw new DomainException('promotion_report_reward_partial');
+                    }
                     achbotDiscountVerifyAward($fact,(int)$row['userid'],$row,$state==='released'?['released']:($earned?['earned']:['reserved']));
                     if ($state==='consumed') {
                         if (!$earned || $row['wallet_entry_id']===null || (int)$row['reward_entry']!==(int)$row['wallet_entry_id'] ||
@@ -134,15 +142,15 @@ function achbotPromotionReportSnapshot(mysqli $db,int $id,?int $since,?int $unti
                             (int)$row['reward_delta']!==$amount || (int)$row['reward_leg']!==0 || (int)$row['reward_actor']!==0)
                             throw new DomainException('promotion_report_reward_credit');
                     } elseif ($row['wallet_entry_id']!==null) throw new DomainException('promotion_report_reward_credit');
-                    if (($row['resolution_kind']!==null||$row['stage']==='cancelled')&&$state!=='released')
-                        throw new DomainException('promotion_report_reward_release');
+                    if ($expected===0&&$state!=='released') throw new DomainException('promotion_report_reward_release');
                     if ($state==='released') {
-                        if ($earned) throw new DomainException('promotion_report_reward_release');
+                        if ($expected!==0) throw new DomainException('promotion_report_reward_release');
                         continue;
                     }
-                    achbotServiceConversionAdd($result,['funded'=>$money['funded'],'completed'=>(int)$earned,
+                    achbotServiceConversionAdd($result,['funded'=>$money['funded'],'completed'=>(int)$full,
                         'net'=>$earned?$money['net']:0,'bonus'=>$state==='consumed'?$amount:0,
-                        'pending'=>$earned&&$state==='held'?$amount:0,'promised'=>!$earned&&$state==='held'?$amount:0]);
+                        'pending'=>$earned&&$state==='held'?$amount:0,'promised'=>$expected===null&&$state==='held'?$amount:0,
+                        'partial'=>$earned&&!$full?1:0]);
                     if ($state==='consumed') $customers[(string)$row['userid']]=true;
                     continue;
                 }

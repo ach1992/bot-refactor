@@ -194,7 +194,8 @@ function achbotServicePaymentOffersText(array $pay,array $available,?string $sel
                 $line.=achbotMessageHtml($field==='days'?'payment.discounts.method_offer_days':'payment.discounts.method_offer_volume',
                     ['total'=>achbotUnitLabel($units[$field],$field)]);
             if ($offer['coupon']!==null) $line.=achbotMessage('payment.discounts.method_offer_coupon');
-            if (isset($offer['reward'])) $line.=achbotMessageHtml('payment.discounts.method_offer_reward',['bonus'=>number_format($offer['reward']['reward'])]);
+            if (isset($offer['reward'])) $line.=achbotMessageHtml(($offer['reward']['terms']['config']['reward_delivery']??null)==='per_item'?
+                'wallet_promotion.service_reward_item_method':'payment.discounts.method_offer_reward',['bonus'=>number_format($offer['reward']['reward'])]);
             $lines[]=$line;
         }
     }
@@ -254,7 +255,8 @@ function achbotCheckoutBenefitCard(array $view,bool $noMethod,bool $rejectionSho
     if ($methodOffers) $prices[]=achbotServicePaymentOffersText($pay,$view['payment_networks'],$selected);
     else $prices[]=achbotMessageHtml('payment.discounts.card_payable',['amount'=>achbotPurchaseCardMoney($amount)]);
     if ($gifts!=='') $offers[]=$gifts;
-    if (isset($ctx['service_reward'])) $offers[]=achbotMessageHtml('wallet_promotion.service_reward_promised',['bonus'=>number_format($ctx['service_reward']['reward'])]);
+    if (isset($ctx['service_reward'])) $offers[]=achbotMessageHtml(($ctx['service_reward']['terms']['config']['reward_delivery']??null)==='per_item'?
+        'wallet_promotion.service_reward_item_promised':'wallet_promotion.service_reward_promised',['bonus'=>number_format($ctx['service_reward']['reward'])]);
     $msg=achbotPurchaseCardSections([$title,implode("\n",$spec),implode("\n",$offers),implode("\n",$prices)]);
     $prompt=$amount===0?achbotMessage('payment.discounts.card_confirm'):
         ($noMethod?($rejectionShown?achbotMessage('payment.no_available_method'):achbotMessage('payment.discounts.no_monetary_method')):achbotMessage($buy?'payment.discounts.card_purchase_method':'payment.select_method'));

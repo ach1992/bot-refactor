@@ -289,7 +289,7 @@ function achbotPromotionReportView(mysqli $db,array $e): array {
     };
     $blocks[]=\AchBot\Presentation\AdminRich\paragraph(achbotPromoReportFilterText($db,$filter,$wallet));
     if ($r['rule_mode']==='reward') {
-        $section('execution',['funded','completed','recipient_unique'=>'unique']);
+        $section('execution',['funded','completed','partial_reward_operations'=>'partial','recipient_unique'=>'unique']);
         $section('financial',['net','reward_credited'=>'bonus','pending_bonus'=>'pending','promised_bonus'=>'promised']);
         $section('evidence',['unknown','audience_unknown']);
         $blocks[]=\AchBot\Presentation\AdminRich\heading(achbotMessage('payment.campaigns.journal'));

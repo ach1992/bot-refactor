@@ -39,6 +39,8 @@ return [
         'bytes'=>['text'=>'{value} بایت','parameters'=>['value']],
     ],
     'wallet_promotion' => [
+        'service_reward_item_promised' => ['text'=>'پاداش تا {bonus} تومان؛ فقط برای اشتراک‌های موفق و حفظ‌شده','parameters'=>['bonus']],
+        'service_reward_item_method' => ['text'=>' | پاداش تا {bonus} تومان برای اشتراک‌های موفق','parameters'=>['bonus']],
         'service_reward_promised' => ['text'=>'پاداش کیف پول پس از موفقیت سرویس: {bonus} تومان','parameters'=>['bonus']],
         'service_reward_credited' => ['text'=>'🎁 پاداش سرویس به کیف پول شما اضافه شد: {bonus} تومان\nموجودی: {balance} تومان','parameters'=>['bonus','balance']],
         'gift_menu' => '🎁 ورود کد هدیه',

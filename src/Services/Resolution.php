@@ -169,6 +169,10 @@ function achbotServiceResolve(mysqli $db,int $id,int $actor,int $primary,string 
         achbotDiscountServiceAwardsFinalizeLocked($db,$resolved,$original,false);
         achbotServiceStageResolutionReportsLocked($db,$resolved,$original,$primary);
         if (!$db->commit()) throw new RuntimeException('service_resolution_commit');
+        if (isset($original['request']['policy']['service_reward'])) {
+            require_once __DIR__.'/../Finance/ServiceRewards.php';
+            achbotServiceRewardTrySettle($db,$uid,$id,$primary);
+        }
         return ['status'=>$decision,'refund'=>$amount,'retained'=>$plan['retained'],'cancelled'=>$cancelled];
     } catch (Throwable $e) {
         try {$db->rollback();} catch (Throwable $ignored) {}

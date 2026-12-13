@@ -80,9 +80,10 @@ function achbotWalletReportContextLocked(mysqli $db,array $e): array {
                 throw new RuntimeException('wallet_report_service_reward_link');
             [$op,$quote,$owner]=achbotServiceReadLocked($db,(int)$e['userid'],(int)$claim['service_operation_id']);
             [, $row,$fact]=achbotServiceRewardClaimLocked($db,$op,$quote)??throw new RuntimeException('wallet_report_service_reward_link');
-            if ((int)$row['id']!==(int)$claim['id']||$owner['id']!==(int)$e['user_row_id']||$fact['reward']!==$delta)
+            if ((int)$row['id']!==(int)$claim['id']||$owner['id']!==(int)$e['user_row_id'])
                 throw new RuntimeException('wallet_report_service_reward_link');
-            achbotServiceRewardSuccessLocked($db,$op,$quote,$owner,$fact);
+            if (achbotServiceRewardSuccessLocked($db,$op,$quote,$owner,$fact)!==$delta)
+                throw new RuntimeException('wallet_report_service_reward_amount');
             $label=achbotMessage('operational_reports.source_wallet_service_reward');
             $extra=achbotMessageHtml('operational_reports.service_reward_context',['rule'=>$fact['id'],'service'=>$op['id']]);
             $pair=hash('sha256',achbotServiceJson([$op['quote_sha256'],$row['id'],$fact]));
