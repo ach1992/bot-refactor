@@ -1206,8 +1206,10 @@ function sendRankingReport($data, $messageType) {
         sendMessage($body,null,'HTML',$from_id);
 }
 
-function getBotReportKeys($data = null, string|array|null &$reportBody=null, int $page=0) {
+function getBotReportKeys($data = null, string|array|null &$reportBody=null, int $page=0, ?int $reportNow=null) {
     global $connection, $from_id, $admin;
+    // All relative windows in one report refer to the same request instant.
+    $reportNow ??= time();
     require_once __DIR__.'/src/Finance/ServiceHistory.php';
     require_once __DIR__.'/src/Presentation/Statistics.php';
     require_once __DIR__.'/src/Presentation/AdminRich.php';
@@ -1312,16 +1314,16 @@ function getBotReportKeys($data = null, string|array|null &$reportBody=null, int
         $walletSum=number_format(fetchData("SELECT COALESCE(SUM(wallet),0) AS total FROM users WHERE $userScope")->fetch_assoc()['total']);
         $agentUsers = fetchData("SELECT COUNT(*) as total FROM users WHERE is_agent = 1 AND $userScope")->fetch_assoc()['total'];
         
-        $dayStart = strtotime("today");
+        $dayStart = strtotime("today",$reportNow);
         $newToday = fetchData("SELECT COUNT(*) as total FROM users WHERE date >= ? AND $userScope", ["i", $dayStart])->fetch_assoc()['total'];
 
-        $weekStart = strtotime("-7 days");
+        $weekStart = strtotime("-7 days",$reportNow);
         $newWeek = fetchData("SELECT COUNT(*) as total FROM users WHERE date >= ? AND $userScope", ["i", $weekStart])->fetch_assoc()['total'];
 
-        $monthStart = strtotime("-30 days");
+        $monthStart = strtotime("-30 days",$reportNow);
         $newMonth = fetchData("SELECT COUNT(*) as total FROM users WHERE date >= ? AND $userScope", ["i", $monthStart])->fetch_assoc()['total'];
 
-        $month3Start = strtotime("-90 days");
+        $month3Start = strtotime("-90 days",$reportNow);
         $new3Month = fetchData("SELECT COUNT(*) as total FROM users WHERE date >= ? AND $userScope", ["i", $month3Start])->fetch_assoc()['total'];
 
         return $render([
@@ -1379,12 +1381,11 @@ function getBotReportKeys($data = null, string|array|null &$reportBody=null, int
         $categoryCount = fetchData("SELECT COUNT(*) as total FROM server_categories")->fetch_assoc()['total'];
         $planCount = fetchData("SELECT COUNT(*) as total FROM server_plans")->fetch_assoc()['total'];
 		
-		$todayStart = strtotime("today");
-		$weekStart = strtotime("-7 days");
-		$monthStart = strtotime("-30 days");
-		$threeMonthStart = strtotime("-90 days");
+		$todayStart = strtotime("today",$reportNow);
+		$weekStart = strtotime("-7 days",$reportNow);
+		$monthStart = strtotime("-30 days",$reportNow);
+		$threeMonthStart = strtotime("-90 days",$reportNow);
 		
-        $reportNow=time();
         // تعداد خرید جدید در بازه زمانی مختلف
         $ordersToday = achbotServicePurchaseCount($connection,$todayStart,$reportNow,$excluded);
         $ordersWeek = achbotServicePurchaseCount($connection,$weekStart,$reportNow,$excluded);
@@ -1431,23 +1432,23 @@ function getBotReportKeys($data = null, string|array|null &$reportBody=null, int
 	// بررسی دکمه‌های 50 پرداخت برتر
 	// این بخش عمداً شبیه هندلر قبلی نوشته شده تا دکمه قبلی هم بدون تغییر کار کند.
 	if (in_array($data, ['top_50_pays', 'top_50_pays_month', 'top_50_pays_week', 'top_50_pays_24h'])) {
-		$endTimestamp = time();
+		$endTimestamp = $reportNow;
 		$params = [];
 		$title = \achbotMessage('admin_settings.config.get_bot_report_keys.title.cbbecc9fa5');
 		$sql = "SELECT price, user_id, request_date FROM pays WHERE ".achbotIncomingPaymentPredicate()." AND $paymentScope";
 
 		if ($data == 'top_50_pays_month') {
-			$startTimestamp = strtotime('-30 days');
+			$startTimestamp = strtotime('-30 days',$reportNow);
 			$sql .= " AND request_date BETWEEN ? AND ?";
 			$params = ["ii", $startTimestamp, $endTimestamp];
 			$title = \achbotMessage('admin_settings.config.get_bot_report_keys.title.d8d034561a');
 		} elseif ($data == 'top_50_pays_week') {
-			$startTimestamp = strtotime('-7 days');
+			$startTimestamp = strtotime('-7 days',$reportNow);
 			$sql .= " AND request_date BETWEEN ? AND ?";
 			$params = ["ii", $startTimestamp, $endTimestamp];
 			$title = \achbotMessage('admin_settings.config.get_bot_report_keys.title.f1fb3841fc');
 		} elseif ($data == 'top_50_pays_24h') {
-			$startTimestamp = strtotime('-24 hours');
+			$startTimestamp = strtotime('-24 hours',$reportNow);
 			$sql .= " AND request_date BETWEEN ? AND ?";
 			$params = ["ii", $startTimestamp, $endTimestamp];
 			$title = \achbotMessage('admin_settings.config.get_bot_report_keys.title.3e55e6fad3');
@@ -1478,17 +1479,17 @@ function getBotReportKeys($data = null, string|array|null &$reportBody=null, int
 	// بررسی دکمه 'stats_sales'
     if ($data == 'stats_sales') {
 		
-		$todayStart = strtotime("today");
-		$weekStart = strtotime("-7 days");
-		$monthStart = strtotime("-30 days");
-		$threeMonthStart = strtotime("-90 days");
-		$sixMonthStart = strtotime("-180 days");
-		$oneYearStart = strtotime("-365 days");
+		$todayStart = strtotime("today",$reportNow);
+		$weekStart = strtotime("-7 days",$reportNow);
+		$monthStart = strtotime("-30 days",$reportNow);
+		$threeMonthStart = strtotime("-90 days",$reportNow);
+		$sixMonthStart = strtotime("-180 days",$reportNow);
+		$oneYearStart = strtotime("-365 days",$reportNow);
 		
         $sales=achbotServiceSalesSummary($connection,[
             'today'=>$todayStart,'week'=>$weekStart,'month'=>$monthStart,
             'three'=>$threeMonthStart,'six'=>$sixMonthStart,'year'=>$oneYearStart
-        ],time(),$excluded);
+        ],$reportNow,$excluded);
         $t=$sales['totals'];
         $salesTotal=$t['total'];
         $salesToday=$t['total_today'];$salesWeek=$t['total_week'];$salesMonth=$t['total_month'];

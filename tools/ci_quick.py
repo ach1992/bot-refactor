@@ -1143,6 +1143,7 @@ REQUIRED_SCENARIOS = {
         "receipt_and_user_history_count_legacy_current_success_decline_once",
         "customer_inventory_and_wallet_stats_exclude_staff_not_early_customer_ids",
         "purchase_quantities_and_renewal_audits_exclude_noncommercial_and_addon_rows",
+        "report_request_clock_tehran_midnight_inclusive_boundary",
         "coherent_rankings_all_periods_and_lossless_native_agent_plan_boundaries",
         "statistics_exclusions_editor_and_reports_preserve_original_facts",
         "scheduled_reward_report_independent_of_statistics_exclusions",
