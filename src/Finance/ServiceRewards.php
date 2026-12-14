@@ -10,8 +10,10 @@ require_once __DIR__.'/PromotionAdministration.php';
 function achbotServiceRewardBase(array $q): array {
     return array_replace($q,achbotPromotionOriginalQuoteUnits($q));
 }
-function achbotServiceRewardStackAllowed(array $q,array $terms): bool {
-    return !achbotDiscountQuoteFacts(['request'=>$q])||($terms['config']['stack']??false)===true;
+function achbotServiceRewardStackAllowed(array $q,array $terms,?array $priceFacts=null): bool {
+    // A read-only simulation may have transient facts without persistent
+    // IDs. Admission continues to validate the original sealed facts.
+    return !($priceFacts??achbotDiscountQuoteFacts(['request'=>$q]))||($terms['config']['stack']??false)===true;
 }
 function achbotServiceRewardChooseLocked(mysqli $db,int $uid,array $q,array $plan,int $now,bool $automatic=false,?array $rules=null): ?array {
     $base=achbotServiceRewardBase($q);

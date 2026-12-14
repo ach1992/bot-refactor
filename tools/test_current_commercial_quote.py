@@ -167,8 +167,14 @@ if ($op==='read' || $op==='batch') {
         $pay=achbotProviderRow($db,'SELECT * FROM pays WHERE id=? FOR UPDATE','i',[$id]);
         $view=achbotCheckoutDraftViewLocked($db,$pay,$uid,$states);$q=$view['quote'];
         $units=achbotPromotionOriginalQuoteUnits($q);
+        $offerRewards=[];
+        foreach (achbotServicePaymentDraftOffers($pay)??[] as $key=>$offer)
+            $offerRewards[$key]=isset($offer['reward'])?['id'=>$offer['reward']['id'],'reward'=>$offer['reward']['reward']]:null;
+        $reward=$view['context']['service_reward']??null;
         $out=['price'=>$q['price'],'quantity'=>$q['quantity'],'base'=>achbotPromotionBasePrice($view['context'],$q['price']),
             'campaign'=>$view['context']['campaign']['id']??null,'coupon'=>$view['context']['discounts'][0]['id']??null,
+            'reward'=>$reward===null?null:['id'=>$reward['id'],'reward'=>$reward['reward']],
+            'method_rewards'=>$offerRewards,
             'days'=>achbotUnitNative($q['days'],'days'),'volume'=>achbotUnitNative($q['volume'],'volume'),
             'base_days'=>achbotUnitNative($units['days'],'days'),'base_volume'=>achbotUnitNative($units['volume'],'volume')];
     } finally {$db->rollback();}
@@ -238,6 +244,8 @@ def verify_quotes():
             assert observed['base_toman']==real['base'] and observed['quantity']==real['quantity']
             assert (observed['campaign'] or {}).get('rule_id')==real['campaign']
             assert (observed['coupon'] or {}).get('rule_id')==real['coupon']
+            reward=observed['reward']
+            assert (None if reward is None else dict(id=reward['rule_id'],reward=reward['maximum_reward_toman']))==real['reward'],(observed,real)
             for k,field in [('days','duration_seconds'),('volume','volume_bytes')]:
                 assert observed['units'][field]['effective_per_item']==real[k],(observed,real)
                 assert observed['units'][field]['purchased_per_item']==real['base_'+k],(observed,real)
@@ -256,6 +264,62 @@ def verify_quotes():
         sql("UPDATE discounts SET title='Explicit coupon' WHERE id=21")
         cases.append('commercial_quote_actual_checkout_coupon_cap_priority_original_units_and_select_only')
         cases.append('commercial_quote_legacy_coupon_fallback_does_not_echo_private_code')
+        # The current selected reward is independent of price and uses the
+        # original final post-discount debit. Exercise the real selector and
+        # a SELECT-only reader, including a transient authoring scenario.
+        reward_config={'routes':['standard','renew','auto_renew'],'stack':True}
+        sql(f"""INSERT INTO discounts(id,hash_id,type,amount,expire_date,expire_count,can_use,rule_mode,title,rule_config,priority,max_discount)
+             VALUES (31,'fixture_reward','percent',50,0,-1,-1,'reward','Net debit Cashback','{js(reward_config)}',20,30)""")
+        earned=oracle(request(coupon_code='QUOTE_CODE'),1001,'standard',callback='selectPlan7_1_none')
+        assert earned['final_price_toman']==78 and earned['reward_qualification']=='known_under_stated_terms',earned
+        assert earned['reward']['net_debit_basis_toman']==78 and earned['reward']['maximum_reward_toman']==30,earned
+        assert earned['reward']['capped_fields']==['reward'] and earned['reward']['credit_status']=='not_earned',earned
+        assert 'code' not in earned['reward']['terms']
+        before=checksum()
+        proposal_reward={'mode':'reward','terms':{'title':'Prospective Cashback','type':'amount','amount':55,
+            'priority':25,'config':reward_config}}
+        v=read(request(coupon_code='QUOTE_CODE'),scenario=proposal_reward,reader=True)
+        assert v['ordinary']['reward']['rule_id']==31 and v['prospective']['reward']['rule_id'] is None,v
+        assert v['prospective']['reward']['maximum_reward_toman']==55 and v['incremental_maximum_reward_toman']==25,v
+        assert v['incremental_saving_toman']==0 and v['prospective']['offer_outcome']['status']=='applied',v
+        d=read(request(),scenario=dict(proposal_reward,terms=dict(proposal_reward['terms'],priority=20)),reader=True)
+        assert d['prospective']['offer_outcome']['status']=='displaced' and d['prospective']['reward']['rule_id']==31,d
+        edited=read(request(),scenario={'mode':'reward','rule_id':31,'terms':{'amount':25,'cap':0}},reader=True)
+        assert edited['prospective']['reward']['maximum_reward_toman']==21 and edited['prospective']['reward']['prospective'],edited
+        assert call('parity',requests=[request(),request(coupon_code='QUOTE_CODE')],scenario=proposal_reward,reader=True)=={'count':2}
+        assert checksum()==before
+        cases.append('commercial_quote_cashback_net_debit_cap_checkout_and_scenario_parity')
+        # No selected method: optional reward is conditional, but the price
+        # stays exact. Selection with the actual method must match the
+        # Checkout's mutually exclusive choices, without issuing a receipt.
+        method_rule=dict(reward_config,transaction_conditions={'kind':'transaction_method','value':['wallet']})
+        sql(f"""INSERT INTO discounts(id,hash_id,type,amount,expire_date,expire_count,can_use,rule_mode,title,rule_config,priority)
+             VALUES (32,'fixture_method_reward','amount',70,0,-1,-1,'reward','Wallet Cashback','{js(method_rule)}',25)""")
+        before=checksum()
+        uncertain=read(request(),reader=True)['ordinary']
+        assert uncertain['reward_qualification']=='conditional' and uncertain['reward']['rule_id']==31,uncertain
+        assert uncertain['reward']['application_status']=='conditional_candidate' and uncertain['final_price_toman']==86,uncertain
+        selected=read(request(payment={'method':'wallet','network':None}),reader=True)['ordinary']
+        assert selected['reward']['rule_id']==32 and selected['reward']['maximum_reward_toman']==70,selected
+        assert checksum()==before
+        run('standard',actor=1001,callback='selectPlan7_1_none')
+        pid=int(sql("SELECT id FROM pays WHERE user_id=1001 ORDER BY id DESC LIMIT 1").split('\t')[-1])
+        actual=call('actual',pay=pid,uid=1001)
+        assert actual['method_rewards']['wallet:']=={'id':32,'reward':70},actual
+        cases.append('commercial_quote_method_cashback_conditional_without_repricing')
+        # Stacking is explicit. The fixed per-item award is capped on the
+        # original whole purchase; agent/bulk is an actual supported route.
+        sql(f"UPDATE discounts SET rule_config='{js(dict(reward_config,stack=False))}' WHERE id=32")
+        fixed=read(request(payment={'method':'wallet','network':None}),reader=True)['ordinary']
+        assert fixed['reward']['rule_id']==31 and fixed['reward']['maximum_reward_toman']==30,fixed
+        sql(f"UPDATE discounts SET rule_config='{js(dict(reward_config,reward_delivery='per_item'))}',type='amount',amount=20,max_discount=45 WHERE id=32")
+        before=checksum()
+        item=read(request(2002,quantity=3,purchase_mode='much',payment={'method':'wallet','network':None}),reader=True)['ordinary']
+        assert item['reward']['rule_id']==32 and item['reward']['maximum_reward_toman']==45 and item['reward']['delivery']=='per_item',item
+        assert item['reward']['capped_fields']==['reward'],item
+        assert checksum()==before
+        sql("UPDATE discounts SET is_active=0 WHERE id IN (31,32)")
+        cases.append('commercial_quote_cashback_stacking_and_retained_item_maximum')
         oracle(request(2002,purchase_mode='one'),2002,'standard',callback='selectPlan7_1_one')
         sql("UPDATE users SET step='selectPlan7_1_much' WHERE userid=2002")
         bulk=oracle(request(2002,quantity=3,purchase_mode='much'),2002,'standard',text='3')

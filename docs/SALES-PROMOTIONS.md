@@ -143,10 +143,9 @@ use the normal activation owner.
   uses the same cadence and verified history, including the projected
   final net service debit for a spending-sum tier. Managed-subscription
   quota and optional verified-item partial-delivery rewards reuse the
-  same journal. Cashback-specific progress, presets and read-only quote
-  parity are tracked separately in the combined work item.
+  same journal. Cashback-specific progress and presets are tracked in the combined work item.
 - Routes: `standard`, `custom`, `renew`, `volume`, `day`, `auto_renew`
-  (campaign only); toggle each route or select all explicitly. Standard covers
+  (automatic renewal is supported by campaign and service-success reward, not coupon); toggle each route or select all explicitly. Standard covers
   ordinary and representative single/bulk buys. A paid add-on may grant
   a fixed bonus in the other dimension when the original authenticated
   PasarGuard observation establishes finite, representable entitlements.
@@ -316,7 +315,7 @@ admission-time validation.
 - `achbotCommercialQuoteVisit($db, $primary, $requests, $visit,
   $scenario = null, $configuration = null)` streams an iterable of
   requests to a callback and returns counts. It shares one consistent
-  read-only SQL snapshot and the active campaign lookup, reuses immutable
+  read-only SQL snapshot and the active campaign and reward lookups, reuses immutable
   observed campaign definitions, ordering, hold totals and normalized
   payment configuration within the snapshot. Internal work pages share
   native audience selection, unique owner reads, indexed allowance
@@ -410,6 +409,21 @@ Actual checkout/admission still obtains its required authenticated evidence
 and revalidates all current policies. The read contract does not require
 a separate provider check by the CRM.
 
+The service-success reward is evaluated after the selected campaign and
+explicit coupon, on the final candidate net debit and original purchased
+units. It uses the same priority, stacking, typed history/tier, quota and
+eligibility owners as Checkout. The response adds `reward`,
+`reward_qualification` (`none`, `known_under_stated_terms` or
+`conditional`), `rewards_considered` and `reward_conditional_reasons`.
+A selected reward reports `maximum_reward_toman`, `net_debit_basis_toman`,
+`delivery` (full operation or per verified item) and
+`credit_status: not_earned`. This is an observed conditional benefit,
+never a reservation, successful operation or Wallet credit. A missing
+payment choice or target/history evidence can make reward selection
+conditional without making the payable price unknown. When the price
+itself is conditional, a relevant reward depending on the resulting
+commercial terms also remains conditional.
+
 A prospective campaign is supplied as an optional scenario; for example:
 
 ```json
@@ -444,14 +458,17 @@ The observation resolves its reachable saved-group definitions once.
 `prospective_group_revisions` records their actual revisions (null for
 unavailable dependencies); the scenario revision binds both named and
 transitive prospective group evidence.
-A new campaign has no persisted ID: when priorities tie, the scenario
+A service-success reward scenario uses `mode: "reward"` and the same native terms,
+including the shared optional benefit pattern. A new campaign or reward has no persisted ID: when priorities tie, the scenario
 assumes it sorts after existing rules. Optional future `evaluation_at`
 uses current observed facts with hypothetical time, not a future
 database snapshot or guarantee of eligibility.
 
 Ordinary and prospective prices are independently evaluated at the same
 instant with the same current inputs. `incremental_saving_toman` is null
-when either final amount is unknown. Once the shared offering and
+when either final amount is unknown. `incremental_maximum_reward_toman`
+compares the potential maximum rewards, not Wallet credits; it is null when
+either reward selection is conditional or unavailable. Once the shared offering and
 customer facts are resolved, an unavailable ordinary rule does not
 prevent independent evaluation of the proposed terms, or vice versa.
 A failed shared base remains unavailable or ineligible on both sides.
