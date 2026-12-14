@@ -41,6 +41,11 @@ $inspect=static function(mysqli $db) use($check,$successCheck,$awardCheck,$rewar
         WHERE CONSTRAINT_SCHEMA=DATABASE() AND TABLE_NAME='discount_redemptions' AND CONSTRAINT_NAME='ck_discount_award'")->fetch_row()[0]??null;
     $rewardColumn=$db->query("SELECT COLUMN_TYPE,IS_NULLABLE,COLUMN_DEFAULT,COLLATION_NAME FROM information_schema.COLUMNS
         WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='discount_redemptions' AND COLUMN_NAME='service_reward_toman'")->fetch_assoc();
+    $recoveryColumn=$db->query("SELECT COLUMN_TYPE,IS_NULLABLE,COLUMN_DEFAULT,COLLATION_NAME FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='discount_redemptions' AND COLUMN_NAME='recovery_order_at'")->fetch_assoc();
+    $recoveryIndex=$db->query("SELECT NON_UNIQUE,COLUMN_NAME,SEQ_IN_INDEX,SUB_PART FROM information_schema.STATISTICS
+        WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='discount_redemptions' AND INDEX_NAME='idx_discount_recovery'
+        ORDER BY SEQ_IN_INDEX")->fetch_all(MYSQLI_ASSOC);
     $rewardClauses=[];
     foreach ($db->query("SELECT CONSTRAINT_NAME,CHECK_CLAUSE FROM information_schema.CHECK_CONSTRAINTS
         WHERE CONSTRAINT_SCHEMA=DATABASE() AND CONSTRAINT_NAME IN ('ck_discount_mode','ck_discount_redemption_source','ck_promotion_drafts_identity')") as $r)
@@ -48,7 +53,14 @@ $inspect=static function(mysqli $db) use($check,$successCheck,$awardCheck,$rewar
     $rewardChanged=str_contains($rewardClauses['ck_discount_mode']??'','reward') ||
         str_contains($rewardClauses['ck_discount_redemption_source']??'','service_reward_toman') || str_contains($rewardClauses['ck_promotion_drafts_identity']??'','reward');
     if (!$columns && !$constraints && !$consent && !$success && $successClause===null && !$paymentClocks &&
-        !$awards && !$awardIndex && $awardClause===null && !$rewardColumn && !$rewardChanged) return 'before';
+        !$awards && !$awardIndex && $awardClause===null && !$rewardColumn && !$rewardChanged && !$recoveryColumn && !$recoveryIndex) return 'before';
+    if (!$recoveryColumn||count($recoveryIndex)!==3) return 'partial';
+    if ($recoveryColumn['COLUMN_TYPE']!=='datetime(6)'||$recoveryColumn['IS_NULLABLE']!=='NO'||
+        strtolower((string)$recoveryColumn['COLUMN_DEFAULT'])!=='current_timestamp(6)'||$recoveryColumn['COLLATION_NAME']!==null) return 'incompatible';
+    foreach (['state','recovery_order_at','id'] as $i=>$field) {
+        $r=$recoveryIndex[$i];
+        if ((int)$r['NON_UNIQUE']!==1||$r['COLUMN_NAME']!==$field||(int)$r['SEQ_IN_INDEX']!==$i+1||$r['SUB_PART']!==null) return 'incompatible';
+    }
     if (count($awards)!==3||count($awardIndex)!==1||$awardClause===null) return 'partial';
     $normalizeAward=static fn(string $s):string=>strtolower(preg_replace('/[\s\`]+/','',$s));
     foreach ($awards as $c) {
@@ -157,6 +169,8 @@ return [
             ADD COLUMN award_state enum('reserved','earned','released') CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
             ADD COLUMN award_active_key varchar(64) CHARACTER SET ascii COLLATE ascii_bin GENERATED ALWAYS AS (IF(award_state IN ('reserved','earned'),award_key,NULL)) STORED,
             ADD COLUMN service_reward_toman bigint(20) unsigned DEFAULT NULL,
+            ADD COLUMN recovery_order_at datetime(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+            ADD KEY idx_discount_recovery (state,recovery_order_at,id),
             DROP CONSTRAINT ck_discount_redemption_source,
             ADD CONSTRAINT ck_discount_redemption_source CHECK ".$rewardSource.",
             ADD UNIQUE KEY uq_discount_award_active (award_active_key),

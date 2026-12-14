@@ -28,6 +28,7 @@ DYNAMIC_PREFIXES = {
     "broadcast.composer.",
     "broadcast.composer.type_",
     "broadcast.composer.unit_",
+    "payment.promotions.pattern_preset_",
 }
 KNOWN_NONCOPY = {
     # Locale-specific numeric input parsing, never user-facing copy.
@@ -194,6 +195,27 @@ def finite_dynamic_keys(sources: dict[str, str]) -> set[str]:
           "achbotMessage(achbotBroadcastButtonRegistry()[$button['kind']]['label'])" in composer,
           "broadcast_button_registry_label_sinks")
     keys |= set(re.findall(r"'label'\s*=>\s*'([^']+)'",registry))
+    # The preset editor derives callback IDs and catalog labels from the
+    # same finite, pure authoring function. Evaluate that actual producer
+    # across its supported modes; do not accept arbitrary prefix matches.
+    preset_view=php_function(sources["src/Finance/PromotionGuidedEditor.php"],
+                             "achbotPromoGuideView")
+    check("foreach (achbotPromotionPatternPresets($d) as $name=>$preset)" in preset_view and
+          "achbotMessage('payment.promotions.pattern_preset_'.$name)" in preset_view,
+          "promotion_preset_label_sink_changed")
+    presets=php_function(sources["src/Finance/PromotionEditor.php"],
+                         "achbotPromotionPatternPresets")
+    modes=json.loads(subprocess.check_output([
+        "php", "-n", "-r", presets + "\n" +
+        "foreach (['campaign','coupon','reward','topup','gift','segment'] as $mode) "
+        "$result[$mode]=array_keys(achbotPromotionPatternPresets(['mode'=>$mode]));"
+        "echo json_encode($result,JSON_THROW_ON_ERROR);"],cwd=ROOT))
+    check(all(modes[mode] for mode in ('campaign','coupon','reward','topup')) and
+          not modes['gift'] and not modes['segment'],"promotion_preset_modes")
+    names={name for values in modes.values() for name in values}
+    check(all(re.fullmatch(r"[a-z_]+",name) for name in names),
+          "promotion_preset_callback_identity")
+    keys |= {"payment.promotions.pattern_preset_"+name for name in names}
     return keys
 
 
@@ -469,6 +491,11 @@ def main() -> None:
            "payment_settings.api.field.smsApiUrl",
            "payment_settings.api.hint.giftApiSecret"} <= finite_proof,
           "legitimate_dynamic_source_provenance_lost")
+    check({"payment.promotions.pattern_preset_order_value",
+           "payment.promotions.pattern_preset_renew_every",
+           "payment.promotions.pattern_preset_early_streak",
+           "payment.promotions.pattern_preset_topup_repeat"} <= finite_proof,
+          "promotion_preset_source_provenance_lost")
     legacy_proof = indirect_legacy_keys(sources, scans)
     check({"increase_wallet", "create_account", "active", "deactive"} <=
           legacy_proof["legacy_buttons"] and
@@ -488,6 +515,17 @@ def main() -> None:
     check(unresolved_copy_orphans(prefix_probe, sources) ==
           ["payment_settings.api.zz_fake_never_referenced_9271"],
           "dynamic_prefix_orphan_negative")
+    preset_probe = {**groups, "payment": {
+        **groups["payment"], "promotions.pattern_preset_zz_fake": "موجود نیست"}}
+    check(unresolved_copy_orphans(preset_probe, sources) ==
+          ["payment.promotions.pattern_preset_zz_fake"],
+          "promotion_preset_orphan_negative")
+    try:
+        assert_bound(finite_proof, all_keys - {"payment.promotions.pattern_preset_renew_every"})
+    except AssertionError as error:
+        check("pattern_preset_renew_every" in str(error),"promotion_preset_missing_key_wrong_failure")
+    else:
+        raise AssertionError("promotion_preset_missing_key_not_rejected")
     unit_probe = {**groups, "plan_units": {
         **groups["plan_units"], "not_a_unit": "موجود نیست"}}
     check(unresolved_copy_orphans(unit_probe, sources) ==

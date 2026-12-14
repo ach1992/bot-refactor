@@ -1113,6 +1113,36 @@ def main():
         assert sql("SELECT COUNT(*) FROM discounts")==before
         assert sql("SELECT COUNT(*) FROM discounts WHERE title='Editable renewal preset fixture'")=='0'
         cases.append('actual_editable_reward_preset_and_optional_campaign_association')
+        # Persist and reopen the same guided reward preset, including its
+        # optional descriptive association; edits preserve program identity.
+        r=open_edit('reward');r=admin(text='Persisted renewal preset fixture')
+        r=guide(guide(r,'section_benefits'),'field_pattern')
+        r=guide(guide(r,'pattern_presets'),'pattern_preset_renew_every')
+        r=guide(r,'pattern_edit_0');r=admin(text='3 | 12500')
+        r=guide(r,'pattern_every');r=admin(text='4')
+        r=guide_home(guide(r,'return'))
+        r=guide(guide(r,'section_scope'),'field_campaignlink')
+        r=guide(r,'toggle_'+str(linked));r=guide(r,'confirm_selection')
+        r=guide_home(r)
+        expected=working()['draft']['config']
+        r=save(r)
+        rid=int(sql("SELECT id FROM discounts WHERE title='Persisted renewal preset fixture' AND rule_mode='reward'"))
+        saved=json.loads(sql(f"SELECT rule_config FROM discounts WHERE id={rid}"))
+        assert saved['benefit_pattern']==expected['benefit_pattern'] and saved['campaign_id']==linked,saved
+        r=open_edit('reward',rid)
+        assert working()['draft']['config']['benefit_pattern']==saved['benefit_pattern'],working()
+        r=guide(guide(r,'section_benefits'),'field_pattern')
+        r=guide(r,'pattern_every');r=admin(text='5')
+        r=guide_home(guide(r,'return'))
+        r=guide(guide(r,'section_scope'),'field_campaignlink')
+        r=guide(r,'toggle_'+str(linked));r=guide(r,'confirm_selection')
+        r=guide_home(r);r=save(r)
+        saved=json.loads(sql(f"SELECT rule_config FROM discounts WHERE id={rid}"))
+        assert saved['benefit_pattern']['cadence']['interval']==5 and 'campaign_id' not in saved,saved
+        assert sql(f"SELECT COUNT(*) FROM discount_redemptions WHERE discount_id={rid}")=='0'
+        assert sql("SELECT COUNT(*) FROM discounts WHERE title='Persisted renewal preset fixture'")=='1'
+        sql(f"UPDATE discounts SET is_active=0 WHERE id={rid}")
+        cases.append('actual_reward_preset_persistence_reopen_and_edit')
 
         # One representative commercial projection covers the complete
         # policy, including literal long text and all reference dimensions.

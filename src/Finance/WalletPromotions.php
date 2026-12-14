@@ -452,15 +452,16 @@ function achbotWalletTopupResultTextLocked(mysqli $db,array $pay): ?string {
 function achbotWalletTopupRecoverBatch(mysqli $db,int $primary,int $limit): int {
     if ($primary<=0 || $limit<=0) return 0;
     $limit=min($limit,100);$done=0;
-    $q=achbotProviderStatement($db,"SELECT r.wallet_pay_id,r.userid FROM discount_redemptions r
+    $q=achbotProviderStatement($db,"SELECT r.id,r.wallet_pay_id,r.userid FROM discount_redemptions r
         JOIN payment_attempts a ON a.pay_row_id=r.wallet_pay_id
         JOIN users u ON u.id=r.wallet_owner_row_id AND u.userid=r.userid
         WHERE r.state='held' AND a.wallet_funding_result='wallet_only' AND a.wallet_credit_entry_id IS NOT NULL
           AND CAST(JSON_VALUE(r.wallet_facts,'$.bonus') AS SIGNED)<=2147483647-u.wallet
-        ORDER BY r.id LIMIT $limit",'',[]);
+        ORDER BY r.recovery_order_at,r.id LIMIT $limit",'',[]);
     $rows=$q->get_result()->fetch_all(MYSQLI_ASSOC);$q->close();
     foreach ($rows as $row) {
         try {
+            achbotDiscountRecoveryAttempt($db,(int)$row['id']);
             if (!$db->begin_transaction()) throw new RuntimeException('wallet_bonus_recovery_begin');
             $e=achbotReceiptCreditEvidenceLocked($db,(int)$row['wallet_pay_id'],(int)$row['userid']);
             $r=achbotWalletTopupSettleLocked($db,$e['pay'],$e['entry'],$primary);
@@ -468,7 +469,7 @@ function achbotWalletTopupRecoverBatch(mysqli $db,int $primary,int $limit): int 
             if (($r['status']??null)==='credited') ++$done;
         } catch (Throwable $e) {
             try {$db->rollback();} catch (Throwable $ignored) {}
-            error_log('achbot_wallet_bonus_recovery_deferred pay_id='.$row['wallet_pay_id'].' class='.get_class($e));
+            achbotDiagnosticEvent('achbot.finance.wallet_bonus_recovery_deferred',['pay_id'=>(int)$row['wallet_pay_id']]+achbotDiagnosticLocalFailure($e),'error');
         }
     }
     return $done;

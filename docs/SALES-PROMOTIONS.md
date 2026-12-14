@@ -308,7 +308,10 @@ contract; this is not a public HTTP endpoint, an admission token, a new
 database or a separate pricing service. The caller supplies an authorized
 bot-instance connection and its trusted primary administrator identity.
 The normal checkout keeps ownership of all writes, reservation and
-admission-time validation.
+admission-time validation. There is no separate commercial HTTP or CLI
+pricing contract in this repository: the existing payment API reconciles
+receipts, and the existing CLI manages updates or storage migration. Future
+trusted adapters consume this same read contract rather than a second engine.
 
 - `achbotCommercialQuoteRead($db, $primary, $request, $scenario = null,
   $configuration = null)` returns one observed quote.
@@ -1162,7 +1165,13 @@ for managed renewal or extension; method-specific promises remain beside
 the original choices. A verified deferred settlement may stage one
 customer outbox notice of the historical pending observation; later credit
 uses its own original Wallet movement and confirmation. A deferred notice
-never triggers another Native operation or a second credit.
+never triggers another Native operation or a second credit. The existing
+payment maintenance tick rotates pending top-up and service credits by
+oldest recovery-order timestamp, initialized at claim creation (or at
+migration for existing rows) and advanced on each recovery attempt. Failed
+attempts remain eligible without blocking later claims or being permanently
+starved by new ones. This timestamp is not financial evidence, a retry delay
+or a new eligibility condition.
 
 Editable draft presets use the same native pattern and condition tree
 (e.g. order-value/quantity, cumulative spend, first purchase/top-up,

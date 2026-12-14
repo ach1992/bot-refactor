@@ -48,7 +48,7 @@ case 'credited_activity_fixture':
         driver=w/'wallet-promotion.php';write_route_driver(driver,DRIVER.replace("case 'promotion_report':",probe+"case 'promotion_report':"))
         seq=100000
         cases=[]
-        def run(op,expected_dispatch=None,**kw):
+        def run(op,expected_dispatch=None,expected_recovery_failure=None,**kw):
             nonlocal seq
             seq+=1
             spec=dict(op=op,update_id=seq,message_id=seq,sent_id=seq+1,fixture_mt_seed=seq)
@@ -61,11 +61,14 @@ case 'credited_activity_fixture':
                     raise RuntimeError(f'{op}: unexpected diagnostic {p.stderr[-5000:]}')
                 event=json.loads(line[9:])
                 if event.get('level')!='info':
-                    assert op=='dispatch_fixture' and expected_dispatch is not None and event.get('event')=='achbot.delivery.followup_result' and event.get('followup_id')==spec['intent'] and (event.get('state'),event.get('result'),event.get('telegram_error_code'))==expected_dispatch,event
+                    if op=='wallet_bonus_recovery_fixture' and expected_recovery_failure is not None:
+                        assert event.get('event')=='achbot.finance.wallet_bonus_recovery_deferred' and event.get('pay_id')==expected_recovery_failure,event
+                    else:
+                        assert op=='dispatch_fixture' and expected_dispatch is not None and event.get('event')=='achbot.delivery.followup_result' and event.get('followup_id')==spec['intent'] and (event.get('state'),event.get('result'),event.get('telegram_error_code'))==expected_dispatch,event
                     diagnostics.append(event)
             if p.returncode:
                 raise RuntimeError(f'{op}: {p.returncode} {p.stderr[-2500:]} {p.stdout[-1000:]}')
-            assert len(diagnostics)==(1 if expected_dispatch else 0),(op,diagnostics)
+            assert len(diagnostics)==(1 if expected_dispatch or expected_recovery_failure is not None else 0),(op,diagnostics)
             return json.loads(p.stdout)
         def rule(mode,code,amount,typ='amount',quota=1,limit=1,priority=0):
             sql(f"INSERT INTO discounts(hash_id,rule_mode,title,rule_config,type,amount,expire_date,expire_count,can_use,is_active,starts_at,priority) VALUES ('{code}','{mode}','{code}','{{}}','{typ}',{amount},0,{quota},{limit},1,0,{priority})")
@@ -367,6 +370,38 @@ case 'credited_activity_fixture':
         # Every registered manual method uses the original admitted nominal
         # amount, not the displayed bank suffix or converted asset.
         sql(f"UPDATE discounts SET is_active=0 WHERE id={t2}")
+        fair=rule('topup','topup:fair-recovery',30000,quota=2,limit=1)
+        queued=[]
+        for uid in (2081,2082):
+            sql(f"INSERT INTO users(userid,name,username,wallet,date,isAdmin,is_agent,discount_percent,first_start) VALUES ({uid},'Fair','fixture',2147373647,'1700000000',0,0,'{{}}','sent')")
+            pid,h,_=draft(uid)
+            assert run('discount_issue_fixture',actor=uid,pay=pid,hash=h,mode='topup')['events'][0]==['issue','issued']
+            assert run('discount_evidence_fixture',actor=uid,pay=pid,mode='topup')['events'][0]==['admit',True]
+            run('settle_fixture',actor=uid,pay=pid)
+            assert balance(uid)==2147473647
+            claim=int(sql(f"SELECT id FROM discount_redemptions WHERE wallet_pay_id={pid} AND discount_id={fair} AND state='held' AND recovery_order_at IS NOT NULL"))
+            queued.append((uid,pid,claim))
+            run('wallet_transfer',actor=uid,callback='transferMyWallet')
+            run('wallet_transfer',actor=uid,text='2002')
+            run('wallet_transfer',actor=uid,text='50000')
+            assert balance(uid)==2147423647
+        first,second=queued
+        assert first[2]<second[2]
+        first_order=sql(f"SELECT recovery_order_at FROM discount_redemptions WHERE id={first[2]}")
+        sql(f"CREATE TRIGGER fixture_topup_fair_fail BEFORE INSERT ON wallet_entries FOR EACH ROW SET NEW.delta_toman=IF(NEW.source_kind='wallet_topup_bonus' AND NEW.source_ref='{first[2]}',0,NEW.delta_toman)")
+        try:
+            assert run('wallet_bonus_recovery_fixture',limit=1,expected_recovery_failure=first[1])['events']==[['recovered',0]]
+            assert sql(f"SELECT recovery_order_at FROM discount_redemptions WHERE id={first[2]}")>first_order
+            assert run('wallet_bonus_recovery_fixture',limit=1)['events']==[['recovered',1]]
+            assert balance(first[0])==2147423647 and balance(second[0])==2147453647
+            assert sql(f"SELECT state FROM discount_redemptions WHERE id={first[2]}")=='held'
+        finally:sql('DROP TRIGGER fixture_topup_fair_fail')
+        assert run('wallet_bonus_recovery_fixture',limit=1)['events']==[['recovered',1]]
+        assert run('wallet_bonus_recovery_fixture',limit=1)['events']==[['recovered',0]]
+        assert all(balance(uid)==2147453647 for uid,_,_ in queued)
+        assert sql(f"SELECT COUNT(*) FROM wallet_entries WHERE source_kind='wallet_topup_bonus' AND source_ref IN ('{first[2]}','{second[2]}') AND delta_toman=30000")=='2'
+        sql(f"UPDATE discounts SET is_active=0 WHERE id={fair}")
+        cases.append('top-up recovery fairness after persistent credit failure')
         manual=rule('topup','topup:manual-all',10,'percent',-1,-1)
         sql("UPDATE setting SET value=JSON_SET(value,'$.manualTrxWallet','TJRabPrwbZy45sbavfcjinPJC18kjpRTv8','$.manualTrxRateToman',1000) WHERE type='PAYMENT_KEYS'")
         def credited_total():

@@ -12,7 +12,7 @@ function achbotDiscountStorageReady(mysqli $db): bool {
         $tables=[
             'discounts'=>['id,hash_id,type,amount,expire_date,expire_count,used_by,can_use,audience_type,audience_user_id,target_type,target_id,min_price,max_discount,is_active,archived_at,admin_state_token,rule_mode,title,rule_config,starts_at,ends_at,priority,enabled_at,ended_at',
                 ['PRIMARY'=>[true,['id']],'idx_discount_code'=>[false,['hash_id']],'idx_discount_mode_active'=>[false,['rule_mode','is_active','archived_at','id']]]],
-            'discount_redemptions'=>['discount_id,service_operation_id,userid,state,held_at,consumed_at,released_at,restored_at,terminal_reason,id,wallet_pay_id,gift_message_id,wallet_owner_row_id,wallet_facts,wallet_entry_id,award_key,award_state,award_active_key,service_reward_toman',
+            'discount_redemptions'=>['discount_id,service_operation_id,userid,state,held_at,consumed_at,released_at,restored_at,terminal_reason,id,wallet_pay_id,gift_message_id,wallet_owner_row_id,wallet_facts,wallet_entry_id,award_key,award_state,award_active_key,service_reward_toman,recovery_order_at',
                 ['PRIMARY'=>[true,['id']],
                  'uq_discount_service'=>[true,['discount_id','service_operation_id']],
                  'uq_discount_wallet_pay'=>[true,['wallet_pay_id']],
@@ -21,7 +21,8 @@ function achbotDiscountStorageReady(mysqli $db): bool {
                  'uq_discount_award_active'=>[true,['award_active_key']],
                  'idx_discount_operation'=>[false,['service_operation_id','discount_id']],
                  'idx_discount_quota'=>[false,['discount_id','state','userid']],
-                 'idx_discount_user_quota'=>[false,['discount_id','userid','state']]]],
+                 'idx_discount_user_quota'=>[false,['discount_id','userid','state']],
+                 'idx_discount_recovery'=>[false,['state','recovery_order_at','id']]]],
             'discount_allowance_adjustments'=>['id,discount_id,userid,actor_userid,kind,source_ref,input_ref,amount,previous_remaining,created_at',
                 ['PRIMARY'=>[true,['id']],'uq_discount_allowance_source'=>[true,['source_ref']],
                  'uq_discount_allowance_input'=>[true,['input_ref']],
@@ -80,6 +81,17 @@ function achbotDiscountStorageReady(mysqli $db): bool {
 }
 function achbotDiscountRequireStorage(mysqli $db): void {
     if (!achbotDiscountStorageReady($db)) throw new RuntimeException('discount_schema_invalid');
+}
+
+/** Persist the attempt independently of settlement so one recoverable but
+ * repeatedly failing credit cannot monopolize a bounded Cron batch. The column starts at claim creation (or migration for old rows). This
+ * is ordering metadata, never a delay, eligibility gate or terminal state.
+ * The coordinator owns scheduling; the original owner/claim transaction
+ * still owns every financial effect. */
+function achbotDiscountRecoveryAttempt(mysqli $db,int $id): void {
+    $q=achbotProviderStatement($db,"UPDATE discount_redemptions SET recovery_order_at=NOW(6)
+        WHERE id=? AND state='held'",'i',[$id]);
+    $q->close();
 }
 
 /** Strict integer domains; the operator's explicit unlimited sentinel is

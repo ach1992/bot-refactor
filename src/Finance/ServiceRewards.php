@@ -302,15 +302,22 @@ function achbotServiceRewardTrySettle(mysqli $db,int $uid,int $id,int $primary):
  * No repeat lifetime cap, extra scheduler, or synthetic service request. */
 function achbotServiceRewardRecoverBatch(mysqli $db,int $primary,int $limit): int {
     if ($primary<=0||$limit<=0) return 0;
-    $q=achbotProviderStatement($db,"SELECT r.service_operation_id AS id,r.userid FROM discount_redemptions r
+    $q=achbotProviderStatement($db,"SELECT r.id AS redemption_id,r.service_operation_id AS id,r.userid FROM discount_redemptions r
         JOIN discounts d ON d.id=r.discount_id AND d.rule_mode='reward'
         JOIN service_operations o ON o.id=r.service_operation_id
         JOIN users u ON u.id=o.user_row_id AND u.userid=r.userid
         WHERE r.state='held' AND r.service_reward_toman IS NOT NULL AND o.stage='completed'
           AND (o.successful_at_us IS NOT NULL AND o.resolution_kind IS NULL OR o.kind='BUY' AND o.resolution_kind='refunded')
           AND r.service_reward_toman<=2147483647-u.wallet
-        ORDER BY r.id LIMIT ?",'i',[$limit]);
+        ORDER BY r.recovery_order_at,r.id LIMIT ?",'i',[$limit]);
     $rows=$q->get_result()->fetch_all(MYSQLI_ASSOC);$q->close();$done=0;
-    foreach ($rows as $r) if ((achbotServiceRewardTrySettle($db,(int)$r['userid'],(int)$r['id'],$primary)['status']??null)==='credited') ++$done;
+    foreach ($rows as $r) {
+        try {
+            achbotDiscountRecoveryAttempt($db,(int)$r['redemption_id']);
+            if ((achbotServiceRewardTrySettle($db,(int)$r['userid'],(int)$r['id'],$primary)['status']??null)==='credited') ++$done;
+        } catch (Throwable $e) {
+            achbotDiagnosticEvent('achbot.finance.service_reward_recovery_deferred',['service_operation_id'=>(int)$r['id']]+achbotDiagnosticLocalFailure($e),'error');
+        }
+    }
     return $done;
 }
