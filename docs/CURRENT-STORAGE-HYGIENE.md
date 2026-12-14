@@ -62,8 +62,10 @@ The database and table defaults are `utf8mb4 / utf8mb4_unicode_ci`.
 Explicit `utf8mb4_bin` and `ascii_bin` identity columns retain their
 semantics; `add_link.token` is binary and `add_link.remark` remains
 case-insensitive. The [earlier upgrade paths](SALES-PROMOTIONS.md#upgrade-and-validation)
-identify the applicable intermediate schema transitions. The current
-v0.16.1 storage cutover is coordinated as described below.
+identify the historical intermediate schema transitions. The coordinated
+v0.16.1 cutover described below is historical; for routine updates follow the
+selected published release's adjacent transition through the [Updater](UPDATER.md).
+Do not replay historical conversion plans on current installations.
 
 ## Message representation and v0.16.1 transition (#281)
 

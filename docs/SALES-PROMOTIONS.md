@@ -1193,12 +1193,27 @@ evidence. No automatic clawback or retroactive payout.
 
 ## Upgrade and validation
 
-The consolidated fresh schema is canonical. Existing installations must
-select the transition by verified source, schema and data, not just the
-reported release label. The current storage transition is the coordinated
-v0.16.1 cutover; the earlier promotion and lifecycle transitions below are
-intermediate steps, not direct upgrades to the current schema. Use the
-matching private source checkout and review the applicable plans.
+The consolidated fresh schema is canonical for new installations. For
+routine updates use the next published Stable through the [Updater](UPDATER.md)
+and its release-owned adjacent transition. This combined campaign, condition
+and reward source declares v0.18.3 as its predecessor in
+[transition.json](../update/transition.json). The updater verifies the exact
+predecessor schema and stages the additive migration with the private recovery
+point. The existing runtime cannot interpret the new linked-stage and award
+evidence; source-only rollback is incompatible. Recover the verified matching
+database/runtime pair or follow the supported forward recovery path. Do not
+run the migration against a live installation outside the authorized update.
+
+### Historical migration reference
+
+The earlier promotion, lifecycle and coordinated v0.16.1 storage
+transitions below document historical intermediate states, not current
+upgrade commands or direct paths to the current schema. For a legacy
+installation, establish its actual source, schema, original data and
+conversion provenance and use the matching trusted intermediate release
+source, following [Updater adoption](UPDATER.md#adopt-a-trusted-installation).
+Never replay an earlier transition against a later or partially migrated
+database or use the fresh schema to replace an existing database.
 
 | Verified installed baseline | Applicable transition or review-only plan |
 | --- | --- |
@@ -1212,7 +1227,7 @@ matching private source checkout and review the applicable plans.
 | Exact automatic-history schema, pre-customer-group working capacity | `python3 tools/customer_group_252_schema_plan.py` |
 | Exact pre-Package 4 canonical schema (SHA-256 `fbd234a29b130e7d55a7351be4e51cf037cf68a104c27ebc6b835bfd6762df82`) | `python3 tools/broadcast_252_schema_plan.py` |
 | Verified v0.16.1 source/schema and original data | [Coordinated storage cutover (#281)](CURRENT-STORAGE-HYGIENE.md#coordinated-v0161-cutover-281); review all three previews and guarded transitions together, not runtime-only. |
-| Already upgraded to the exact current canonical schema | No DDL replay; verify actual structure, data and conversion provenance (schema identity alone does not prove the data transition). |
+| Already at the intended transition's target schema | No DDL replay; verify actual structure, data and conversion provenance (schema identity alone does not prove the data transition). |
 
 The earlier applicable sequences must reach the exact pre-Package 4
 canonical schema before generating the broadcast cutover plan. That plan
