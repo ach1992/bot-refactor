@@ -161,6 +161,71 @@ function achbotPromotionAudienceInputText(array $d): string {
         default=>throw new InvalidArgumentException('promotion_condition')
     };
 }
+/** Illustrative authoring templates, never runtime policy or activation.
+ * Every result is the same editable native pattern and condition tree.
+ * The explicit template choice may replace routes, but retains all other
+ * authored fields and AND-composes any added subject conditions. */
+function achbotPromotionPatternPresets(array $d): array {
+    $mode=$d['mode'];
+    if (!in_array($mode,['campaign','coupon','reward','topup'],true)) return [];
+    $money=static fn(int $threshold,string $type,int $amount):array=>[
+        'threshold'=>$threshold,'effects'=>['money'=>['type'=>$type,'amount'=>$amount]]];
+    $tiers=static fn(string $metric,array $rows,array $options=[]):array=>[
+        'benefit_pattern'=>['kind'=>'tiers','metric'=>$metric,'tiers'=>$rows]+$options];
+    $renewRoutes=$mode==='coupon'?['renew']:['renew','auto_renew'];
+    $renewMetrics=$mode==='coupon'?['success_manual_renew']:['success_manual_renew','success_auto_renew'];
+    $subject=static fn(array $metrics,string $measure,array $options=[]):array=>[
+        'kind'=>'subject_activity','identity'=>'reference','value'=>['kind'=>'activity','metrics'=>$metrics,'measure'=>$measure]]+$options;
+    $history=static fn(array $metrics,string $measure):array=>['kind'=>'activity','metrics'=>$metrics,'measure'=>$measure];
+    $presets=['order_value'=>$tiers('price',[$money(100000,'percent',5),$money(200000,'percent',10),$money(300000,'percent',15)])];
+    if ($mode==='topup') return $presets+[
+        'topup_repeat'=>$tiers('history',[$money(3,'amount',10000)],[
+            'history'=>$history(['credited_topup'],'count'),'candidate'=>true,'cadence'=>['kind'=>'every','interval'=>3]]),
+        'topup_first'=>$tiers('history',[$money(1,'amount',10000)],[
+            'history'=>$history(['credited_topup'],'count'),'candidate'=>true,'maximum'=>1,'cadence'=>['kind'=>'once']])];
+    $presets['order_quantity']=$tiers('quantity',[$money(1,'percent',5),$money(3,'percent',10),$money(5,'percent',15)]);
+    $serviceMetrics=['success_buy','success_manual_renew','success_auto_renew','success_volume','success_time'];
+    $presets['spend']=$tiers('history',[$money(100000,'percent',5),$money(300000,'percent',10),$money(500000,'percent',15)],
+        ['history'=>$history($serviceMetrics,'sum')]+($mode==='reward'?['candidate'=>true]:[]));
+    $presets['first_buy']=$tiers('history',[$money(1,'amount',10000)],[
+        'history'=>$history(['success_buy'],'count'),'candidate'=>true,'maximum'=>1,'cadence'=>['kind'=>'once']])+['routes'=>['standard','custom']];
+    if ($mode==='reward') {
+        $presets['renew_every']=$tiers('history',[$money(3,'amount',30000)],[
+            'history'=>$subject($renewMetrics,'count'),'candidate'=>true,'cadence'=>['kind'=>'every','interval'=>3]])+['routes'=>$renewRoutes];
+        $presets['renew_escalate']=$tiers('history',[$money(1,'amount',10000),$money(2,'amount',20000),$money(3,'amount',30000)],
+            ['history'=>$subject($renewMetrics,'count'),'candidate'=>true])+['routes'=>$renewRoutes];
+        $presets['topup_auto']=$tiers('history',[$money(1,'amount',30000)],[
+            'history'=>$subject(['success_auto_renew'],'count',['continuous'=>true]),
+            'candidate'=>true,'cadence'=>['kind'=>'once']])+['routes'=>['auto_renew'],'subject_conditions'=>['kind'=>'all','conditions'=>[
+                ['kind'=>'subject_topup_activity','value'=>['kind'=>'activity','metrics'=>['credited_topup'],
+                    'measure'=>'sum','operator'=>'at_least','value'=>100000,'period'=>['kind'=>'rolling','seconds'=>2592000]]],
+                ['kind'=>'subject_auto_renew','value'=>true]]]];
+        $presets['auto_continuous']=$tiers('history',[$money(1,'amount',10000)],[
+            'history'=>$subject(['success_auto_renew'],'count',['continuous'=>true]),'candidate'=>true,
+            'cadence'=>['kind'=>'once']])+['routes'=>['auto_renew'],'subject_conditions'=>['kind'=>'subject_continuous','operator'=>'at_least','value'=>2592000]];
+        $presets['return_renew']=$tiers('history',[$money(1,'amount',10000)],[
+            'history'=>$subject($renewMetrics,'count'),'candidate'=>true,'cadence'=>['kind'=>'once']])+[
+                'routes'=>$renewRoutes,'subject_conditions'=>['kind'=>'subject_ended','value'=>true]];
+    } else {
+        $presets['early_streak']=$tiers('history',[
+            ['threshold'=>3,'effects'=>['volume'=>['kind'=>'fixed','value'=>5]]]],
+            ['history'=>$subject($renewMetrics,'streak',['admission'=>['kind'=>'subject_before_end','value'=>true],'reset_on_end'=>true]),
+                'candidate'=>true,'cadence'=>['kind'=>'every','interval'=>3]])+['routes'=>$renewRoutes];
+    }
+    return $presets;
+}
+function achbotPromotionApplyPatternPreset(array $d,string $name,int $now): array {
+    $preset=achbotPromotionPatternPresets($d)[$name]??null;
+    if ($preset===null||isset($d['config']['benefit_pattern'])) throw new DomainException('promotion_editor_stale');
+    $c=$d['config'];
+    if (isset($preset['subject_conditions'],$c['subject_conditions']))
+        $preset['subject_conditions']=['kind'=>'all','conditions'=>[$c['subject_conditions'],$preset['subject_conditions']]];
+    $c=array_replace($c,$preset);
+    achbotBenefitPatternValidate($c['benefit_pattern'],$d['mode'],$c['routes']??[]);
+    if (isset($c['subject_conditions'])) achbotCommercialConditionValidate($c['subject_conditions'],'subject');
+    $d['config']=$c;
+    return $d;
+}
 function achbotPromotionEditorFields(string $mode,bool $newCoupon=false): array {
     $scope=[
         'routes'=>achbotMessage('payment.promotions.routes'),'stack'=>achbotMessage('payment.promotions.stack'),
@@ -169,23 +234,24 @@ function achbotPromotionEditorFields(string $mode,bool $newCoupon=false): array 
         'audience'=>achbotMessage('payment.promotions.audience'),
         'subject'=>achbotMessage('payment.promotions.commercial_subject'),'transaction'=>achbotMessage('payment.promotions.commercial_transaction'),
         'subjectlimit'=>achbotMessage('payment.promotions.subject_limit')];
+    $link=['campaignlink'=>achbotMessage('payment.promotions.campaign_link')];
     if ($mode==='segment') return ['title'=>achbotMessage('payment.promotions.title'),'definition'=>achbotMessage('payment.promotions.audience')];
     if (in_array($mode,['gift','topup'],true)) return ($mode==='gift' && $newCoupon?['code'=>achbotMessage('payment.promotions.guide_gift_code')]:[])+
         ['title'=>achbotMessage('payment.promotions.title'),'money'=>achbotMessage($mode==='gift'?'payment.promotions.wallet_gift_amount':'payment.promotions.wallet_bonus_amount'),
         'start'=>achbotMessage('payment.promotions.start'),'end'=>achbotMessage('payment.promotions.end'),
         'remaining'=>achbotMessage('payment.promotions.remaining'),'limit'=>achbotMessage('payment.promotions.limit'),
-        'segments'=>achbotMessage('payment.promotions.segments')]+
+        'segments'=>achbotMessage('payment.promotions.segments')]+$link+
         ($mode==='topup'?['pattern'=>achbotMessage('payment.promotions.benefit_pattern'),'min'=>achbotMessage('payment.promotions.wallet_min'),'cap'=>achbotMessage('payment.promotions.wallet_cap'),'priority'=>achbotMessage('payment.promotions.priority'),'transaction'=>achbotMessage('payment.promotions.commercial_transaction')]:[]);
     if ($mode==='reward') return ['title'=>achbotMessage('payment.promotions.title'),'publictitle'=>achbotMessage('payment.promotions.public_title'),'publicdescription'=>achbotMessage('payment.promotions.public_description'),
         'start'=>achbotMessage('payment.promotions.start'),'end'=>achbotMessage('payment.promotions.end'),'pattern'=>achbotMessage('payment.promotions.benefit_pattern'),
         'money'=>achbotMessage('payment.promotions.reward_amount'),'rewarddelivery'=>achbotMessage('payment.promotions.reward_delivery'),'min'=>achbotMessage('payment.promotions.reward_min'),'cap'=>achbotMessage('payment.promotions.wallet_cap'),
-        'priority'=>achbotMessage('payment.promotions.priority'),'remaining'=>achbotMessage('payment.promotions.remaining'),'limit'=>achbotMessage('payment.promotions.limit')]+array_diff_key($scope,['audience'=>true]);
+        'priority'=>achbotMessage('payment.promotions.priority'),'remaining'=>achbotMessage('payment.promotions.remaining'),'limit'=>achbotMessage('payment.promotions.limit')]+$link+array_diff_key($scope,['audience'=>true]);
     if ($mode==='coupon') return ($newCoupon?['code'=>achbotMessage('payment.promotions.guide_code')]:[])+
         ['title'=>achbotMessage('payment.promotions.title'),'publictitle'=>achbotMessage('payment.promotions.public_title'),
         'publicdescription'=>achbotMessage('payment.promotions.public_description'),'start'=>achbotMessage('payment.promotions.start'),'end'=>achbotMessage('payment.promotions.end'),
         'remaining'=>achbotMessage('payment.promotions.remaining'),'limit'=>achbotMessage('payment.promotions.limit'),
         'pattern'=>achbotMessage('payment.promotions.benefit_pattern'),'money'=>achbotMessage('payment.promotions.money'),'volume'=>achbotMessage('payment.promotions.volume'),
-        'days'=>achbotMessage('payment.promotions.days'),'min'=>achbotMessage('payment.promotions.min'),'cap'=>achbotMessage('payment.promotions.cap')]+array_diff_key($scope,['audience'=>true]);
+        'days'=>achbotMessage('payment.promotions.days'),'min'=>achbotMessage('payment.promotions.min'),'cap'=>achbotMessage('payment.promotions.cap')]+$link+array_diff_key($scope,['audience'=>true]);
     unset($scope['audience']);
     return ['title'=>achbotMessage('payment.promotions.title'),'publictitle'=>achbotMessage('payment.promotions.public_title'),
         'publicdescription'=>achbotMessage('payment.promotions.public_description'),'start'=>achbotMessage('payment.promotions.start'),
@@ -533,6 +599,7 @@ function achbotPromotionEditorValue(array $d,string $field): string {
         'volume','days'=>isset($c[$field])?achbotPromotionBonusLabel($c[$field],$field):achbotMessage('payment.promotions.guide_no_gift'),
         'min'=>(int)$d['min']===0?achbotMessage('payment.promotions.guide_no_min'):(string)$d['min'],
         'cap'=>(int)$d['cap']===0?achbotMessage('payment.promotions.guide_no_cap'):(string)$d['cap'],
+        'campaignlink'=>isset($c['campaign_id'])?'#'.$c['campaign_id']:achbotMessage('payment.promotions.campaign_link_none'),
         'rewarddelivery'=>achbotMessage(($c['reward_delivery']??null)==='per_item'?'payment.promotions.reward_delivery_item':'payment.promotions.reward_delivery_full'),
         'subjectlimit'=>isset($c['subject_limit'])?number_format($c['subject_limit']):$none,
         'remaining','limit'=>$d[$field]===null?achbotMessage('payment.promotions.copy_quota_unset'):($d[$field]===-1?$none:(string)$d[$field]),
@@ -730,6 +797,7 @@ function achbotPromotionChangeValue(array $d,string $field): mixed {
         'pattern'=>$c['benefit_pattern']??null,
         'subjectlimit'=>$c['subject_limit']??null,
         'rewarddelivery'=>$c['reward_delivery']??null,
+        'campaignlink'=>$c['campaign_id']??null,
         'end'=>[$d['end'],$d['relative_duration']??null],
         'publictitle'=>$c['public_title']??null,'publicdescription'=>$c['public_description']??null,
         'routes','stack','volume','days'=>$c[$field]??null,
@@ -833,6 +901,11 @@ function achbotPromotionPreviewSections(mysqli $db,array $draft,?array $row,arra
                 else $lines[]=$label.($ids===null?': '.achbotMessage('payment.promotions.all'):($ids?':':': '.achbotMessage('payment.promotions.guide_no_selection')));
                 foreach ($facts['targets'][$field]??[] as $ref)
                     $lines[]=achbotAudienceProjectionReferenceLine($ref['id'],$ref['title'],$ref['available'],true);
+            } elseif ($field==='campaignlink') {
+                $ref=$facts['targets']['campaignlink'][0]??null;
+                $lines[]=$label.': '.($ref===null?achbotPromoGuideValue($db,$d,$field):
+                    achbotAudienceProjectionReferenceLine($ref['id'],$ref['title'],$ref['available'],true));
+                $lines[]=achbotMessage('payment.promotions.campaign_link_help');
             } elseif (in_array($field,['subject','transaction'],true)) {
                 array_push($lines,...achbotAudienceProjectionLines($db,$d['config'][$field.'_conditions']??['kind'=>'everyone'],'',true,true,$details));
             } elseif ($field==='definition' || $field==='audience' || ($commercial && $field==='segments')) {

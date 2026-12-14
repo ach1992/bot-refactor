@@ -175,6 +175,7 @@ if ($op==='read' || $op==='batch') {
             'campaign'=>$view['context']['campaign']['id']??null,'coupon'=>$view['context']['discounts'][0]['id']??null,
             'reward'=>$reward===null?null:['id'=>$reward['id'],'reward'=>$reward['reward']],
             'method_rewards'=>$offerRewards,
+            'reward_progress'=>achbotServiceRewardCheckoutProgress($db,$view),
             'days'=>achbotUnitNative($q['days'],'days'),'volume'=>achbotUnitNative($q['volume'],'volume'),
             'base_days'=>achbotUnitNative($units['days'],'days'),'base_volume'=>achbotUnitNative($units['volume'],'volume')];
     } finally {$db->rollback();}
@@ -320,6 +321,25 @@ def verify_quotes():
         assert checksum()==before
         sql("UPDATE discounts SET is_active=0 WHERE id IN (31,32)")
         cases.append('commercial_quote_cashback_stacking_and_retained_item_maximum')
+        # A qualifying history count is an observation, not a success or
+        # a claim. The existing read and checkout use the same evaluator.
+        progress_pattern=dict(kind='tiers',metric='history',history=dict(kind='activity',metrics=['success_buy'],measure='count'),
+            candidate=True,cadence=dict(kind='every',interval=3),tiers=[dict(threshold=3,effects=dict(money=dict(type='amount',amount=7)))])
+        sql(f"""INSERT INTO discounts(id,hash_id,type,amount,expire_date,expire_count,can_use,rule_mode,title,rule_config,priority)
+             VALUES (33,'fixture_progress','amount',0,0,-1,-1,'reward','Progress','{js(dict(reward_config,benefit_pattern=progress_pattern))}',30)""")
+        before=checksum();projection=read(request(),reader=True)['ordinary']
+        assert projection['reward'] is None and projection['reward_progress']['verified_count']==0,projection
+        assert projection['reward_progress']['next_threshold']==3 and projection['reward_progress']['scope']=='customer',projection
+        assert checksum()==before
+        run('standard',actor=1001,callback='selectPlan7_1_none')
+        pid=int(sql("SELECT id FROM pays WHERE user_id=1001 ORDER BY id DESC LIMIT 1").split('\t')[-1])
+        real=call('actual',pay=pid,uid=1001)
+        assert real['reward_progress']==projection['reward_progress'],(real,projection)
+        sql("UPDATE discounts SET expire_count=0 WHERE id=33")
+        assert read(request(),reader=True)['ordinary']['reward_progress'] is None
+        sql("UPDATE discounts SET is_active=0 WHERE id=33")
+        cases.append('commercial_quote_and_checkout_observed_progress_without_award_or_capacity_mutation')
+
         oracle(request(2002,purchase_mode='one'),2002,'standard',callback='selectPlan7_1_one')
         sql("UPDATE users SET step='selectPlan7_1_much' WHERE userid=2002")
         bulk=oracle(request(2002,quantity=3,purchase_mode='much'),2002,'standard',text='3')

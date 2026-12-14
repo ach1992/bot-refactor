@@ -257,6 +257,12 @@ function achbotCheckoutBenefitCard(array $view,bool $noMethod,bool $rejectionSho
     if ($gifts!=='') $offers[]=$gifts;
     if (isset($ctx['service_reward'])) $offers[]=achbotMessageHtml(($ctx['service_reward']['terms']['config']['reward_delivery']??null)==='per_item'?
         'wallet_promotion.service_reward_item_promised':'wallet_promotion.service_reward_promised',['bonus'=>number_format($ctx['service_reward']['reward'])]);
+    if (isset($view['reward_progress'])) {
+        $progress=$view['reward_progress'];
+        $offers[]=achbotMessageHtml($progress['scope']==='subscription'?
+            'wallet_promotion.service_reward_progress_subscription':'wallet_promotion.service_reward_progress_customer',[
+                'count'=>number_format($progress['verified_count']),'threshold'=>number_format($progress['next_threshold'])]);
+    }
     $msg=achbotPurchaseCardSections([$title,implode("\n",$spec),implode("\n",$offers),implode("\n",$prices)]);
     $prompt=$amount===0?achbotMessage('payment.discounts.card_confirm'):
         ($noMethod?($rejectionShown?achbotMessage('payment.no_available_method'):achbotMessage('payment.discounts.no_monetary_method')):achbotMessage($buy?'payment.discounts.card_purchase_method':'payment.select_method'));
@@ -303,7 +309,14 @@ function achbotRenderCheckoutDraft(mysqli $db,array $view,string $botUrl,bool $o
         $keyboard[]=[['text'=>achbotMessage('legacy_buttons.cancel'),'callback_data'=>'dc_'.$hash_id]];
     }
     $notice=achbotMessage('payment.discounts.no_monetary_method');
-    if (!$renew && !$addon || $campaign!==null || $discount!==null || achbotServicePaymentDraftOffers($pay)!==null) {
+    // Progress is optional observation; failure cannot restrict ordinary
+    // checkout or alter the frozen commercial promise.
+    try {$view['reward_progress']=achbotServiceRewardCheckoutProgress($db,$view);}
+    catch (Throwable $e) {
+        achbotDiagnosticEvent('achbot.finance.reward_progress_deferred',['pay_id'=>(int)$pay['id'],'actor_id'=>$actor]+achbotDiagnosticLocalFailure($e),'warning');
+    }
+    if (!$renew && !$addon || $campaign!==null || $discount!==null || isset($view['context']['service_reward']) ||
+        isset($view['reward_progress']) || achbotServicePaymentDraftOffers($pay)!==null) {
         if (!$renew && !$addon) {
             $service=achbotProviderRow($db,'SELECT title FROM server_info WHERE id=?','i',[(int)$q['server_id']]);
             $view['server_title']=$service['title']??null;

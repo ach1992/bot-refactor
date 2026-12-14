@@ -15,8 +15,9 @@ function achbotPromotionRuleConfig(array $rule,int $now): array {
         throw new InvalidArgumentException('promotion_rule_config_missing');
     $c=json_decode((string)$rule['rule_config'],true,512,JSON_THROW_ON_ERROR);
     if (!is_array($c)) throw new InvalidArgumentException('promotion_rule_config');
+    if ($mode!=='campaign'&&array_key_exists('campaign_id',$c)) achbotAudienceInt($c['campaign_id'],1);
     if (in_array($mode,['gift','topup'],true)) {
-        achbotAudienceFields($c,[],['audience','segments',...($mode==='topup'?['transaction_conditions','benefit_pattern']:[])]);
+        achbotAudienceFields($c,[],['audience','segments','campaign_id',...($mode==='topup'?['transaction_conditions','benefit_pattern']:[])]);
         if (array_key_exists('transaction_conditions',$c)) {
             if (!is_array($c['transaction_conditions'])) throw new InvalidArgumentException('commercial_condition_tree');
             achbotCommercialConditionValidate($c['transaction_conditions'],'topup');
@@ -35,6 +36,7 @@ function achbotPromotionRuleConfig(array $rule,int $now): array {
     if ($mode==='coupon' && achbotCouponTargetMigrationRequired($rule))
         throw new InvalidArgumentException('promotion_coupon_target_migration');
     if ($mode==='campaign') $optional[]='authoring';
+    else $optional[]='campaign_id';
     if ($mode==='reward') {
         $optional[]='reward_delivery';
         if (isset($c['days'])||isset($c['volume'])) throw new InvalidArgumentException('promotion_reward_money_only');
@@ -253,7 +255,7 @@ function achbotPromotionSubjectHistoryContext(mysqli $db,array $q,int $uid,array
  * accepts it. The persisted representation and lock order are unchanged. */
 function achbotPromotionEvaluate(mysqli $db,array $rule,int $uid,array $q,array $plan,int $now,bool $automatic,
     bool $locked,?int $userRowId,?string &$reason,bool &$uncertain,?array &$attribution=null,bool $capture=false,
-    ?array $prospectiveGroup=null,?array &$ruleMemo=null): ?array {
+    ?array $prospectiveGroup=null,?array &$ruleMemo=null,?array &$progress=null): ?array {
     $uncertain=false;
     if ($locked && (!isset($rule['id']) || $prospectiveGroup!==null))
         throw new LogicException('promotion_hypothetical_admission');
@@ -380,6 +382,31 @@ function achbotPromotionEvaluate(mysqli $db,array $rule,int $uid,array $q,array 
                 $ruleMemo['benefit_values'][$basisKey]=achbotAudienceActivityValues($db,achbotBenefitHistoryNode($basis,$terms['mode']),$now,$ruleMemo['uids'],false);
             $historyValue=$ruleMemo['benefit_values'][$basisKey][$uid]??null;
         } else $historyValue=achbotBenefitHistoryValue($db,$basis,$terms['mode'],$uid,$now,$locked,$subject);
+        // Optional read projection is derived from the very same known
+        // qualification, history, capacity, tier and award identities.
+        // Never attach it to a sealed quote or use it to authorize service.
+        if (!$locked&&$progress!==null&&$terms['mode']==='reward'&&$audienceUnknown===null&&$historyValue!==null) {
+            $next=achbotBenefitPatternNextCount($pattern,$historyValue);
+            if ($next!==null) {
+                $progressReason=null;$progressDetail=null;
+                $future=achbotPromotionEligibleFact($rule,$terms,$config,$route,$q,$segments,$now,$progressReason,$progressDetail,$next);
+                if ($future!==null&&isset($pattern['cadence'])) {
+                    $award=achbotBenefitAwardDescriptor($pattern,$future['pattern'],$now,$subject);
+                    if ($award===null) $future=null;
+                    else {
+                        $future['award']=$award;
+                        if (isset($rule['id'])&&!achbotBenefitAwardAvailable($db,$future,$uid,false)) $future=null;
+                    }
+                }
+                if ($future!==null&&achbotBenefitCandidatePaymentFact($config,$q,$terms['mode'],$automatic)===true) {
+                    $leaf=$basis['kind']==='activity'?$basis:$basis['value'];
+                    $progress=['rule_id'=>isset($rule['id'])?(int)$rule['id']:null,
+                        'verified_count'=>$historyValue,'next_threshold'=>$next,
+                        'measure'=>$leaf['measure'],'scope'=>$basis['kind']==='activity'?'customer':'subscription',
+                        'public_title'=>$config['public_title']??null,'status'=>'observed_conditional'];
+                }
+            }
+        }
         $historyValue=achbotBenefitProjectedValue($pattern,$basis,$historyValue,$q);
         if ($historyValue===null) {
             $uncertain=!$locked;$reason=$locked?'discount_not_for_service':'promotion_benefit_history_unknown';return null;

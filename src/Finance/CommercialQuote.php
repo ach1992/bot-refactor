@@ -382,7 +382,7 @@ function achbotCommercialRewardSelection(mysqli $db,array $r,array $u,array $bas
     $facts=array_values(array_filter([$campaign,$coupon]));
     $isScenario=static fn(array $rule):bool=>$scenario!==null&&$scenario['mode']==='reward'&&
         ($scenario['id']===null?!isset($rule['id']):isset($rule['id'])&&(int)$rule['id']===$scenario['id']);
-    $evaluate=static function(array $rule,?string &$reason,bool &$unknown)use($db,$uid,$u,$rewardBase,$base,$now,$automatic,
+    $evaluate=static function(array $rule,?string &$reason,bool &$unknown,?array &$progress=null)use($db,$uid,$u,$rewardBase,$base,$now,$automatic,
         &$ruleMemo,$scenario,$isScenario,$facts,$campaign,$coupon,$original,$payment):?array {
         $terms=achbotPromotionTerms($rule,$now);
         if ($terms!==null&&!achbotServiceRewardStackAllowed($rewardBase,$terms,$facts)) {
@@ -390,20 +390,22 @@ function achbotCommercialRewardSelection(mysqli $db,array $r,array $u,array $bas
         }
         $attribution=null;
         $fact=achbotPromotionEvaluate($db,$rule,$uid,$rewardBase,$base['plan'],$now,$automatic,false,(int)$u['id'],
-            $reason,$unknown,$attribution,false,$isScenario($rule)?$scenario['group']:null,$ruleMemo);
+            $reason,$unknown,$attribution,false,$isScenario($rule)?$scenario['group']:null,$ruleMemo,$progress);
         if ($fact!==null&&!$automatic&&$payment!==null&&!achbotServicePaymentOfferUsable(
             achbotServicePaymentOfferFields($campaign,$coupon)+['reward'=>$fact],$original['price'],$payment)) {
-            $reason='discount_not_for_service';return null;
+            $progress=[];$reason='discount_not_for_service';return null;
         }
         return $fact;
     };
-    $reward=null;$considered=[];$reasons=[];$outcome=null;$scenarioSeen=false;$relevant=false;
+    $reward=null;$progress=null;$considered=[];$reasons=[];$outcome=null;$scenarioSeen=false;$relevant=false;
     foreach ($rules as $rule) {
         $terms=achbotPromotionTerms($rule,$now);
         if ($terms!==null&&in_array($r['route'],$terms['config']['routes'],true)&&
             achbotPromotionTargetAllowed($rule,$rewardBase,$base['plan'],$terms['config'])) $relevant=true;
         $virtual=$isScenario($rule);$reason=null;$unknown=false;
-        $fact=$evaluate($rule,$reason,$unknown);
+        $candidateProgress=[];$fact=$evaluate($rule,$reason,$unknown,$candidateProgress);
+        if (!$reasons&&$candidateProgress&&$progress===null) $progress=$candidateProgress;
+
         $status=$fact!==null?($reasons?'conditional_candidate':'applied'):($unknown?'unknown':'not_applied');
         $considered[]=['rule_id'=>isset($rule['id'])?(int)$rule['id']:null,'prospective'=>$virtual,
             'status'=>$status,'reason'=>$fact!==null?'eligible':$reason];
@@ -415,6 +417,7 @@ function achbotCommercialRewardSelection(mysqli $db,array $r,array $u,array $bas
         if ($unknown) $reasons[]=$reason;
         if ($fact!==null) {
             $reward=achbotCommercialRuleProjection($db,$rule,$fact,$virtual,$rewardBase,$now);
+            $progress=$candidateProgress?:null;
             if ($virtual) $outcome['capped_fields']=$reward['capped_fields'];
             break;
         }
@@ -430,7 +433,7 @@ function achbotCommercialRewardSelection(mysqli $db,array $r,array $u,array $bas
     if ($uncertainPrice&&$outcome!==null&&$outcome['status']!=='unknown') {
         $outcome['status']='unknown';$outcome['eligible']=null;$outcome['reason']='reward_net_debit_conditional';
     }
-    return ['reward'=>$reward,'qualification'=>$reasons?'conditional':($reward===null?'none':'known_under_stated_terms'),
+    return ['reward'=>$reward,'progress'=>$reasons?null:$progress,'qualification'=>$reasons?'conditional':($reward===null?'none':'known_under_stated_terms'),
         'considered'=>$considered,'reasons'=>array_values(array_unique($reasons)),'outcome'=>$outcome];
 }
 function achbotCommercialQuoteTerms(mysqli $db,array $r,array $u,array $base,array $rules,array $rewards,
@@ -569,6 +572,7 @@ function achbotCommercialQuoteTerms(mysqli $db,array $r,array $u,array $base,arr
         'units'=>$units,'units_qualification'=>$uncertainPrice?'conditional':'known_under_stated_terms',
         'unlimited_volume'=>$original['kind']==='RENEW'&&$original['volume']===0,'campaign'=>$campaignProjection,'coupon'=>$couponProjection,'coupon_reason'=>$couponReason,
         'campaigns_considered'=>$considered,'reward'=>$reward['reward'],'reward_qualification'=>$reward['qualification'],
+        'reward_progress'=>$reward['progress'],
         'rewards_considered'=>$reward['considered'],'reward_conditional_reasons'=>$reward['reasons'],
         'offer_outcome'=>$outcome,'payment'=>$projection,'conditional_reasons'=>$conditional,
         'admission_authorized'=>false];

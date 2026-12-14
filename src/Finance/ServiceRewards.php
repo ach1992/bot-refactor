@@ -25,6 +25,40 @@ function achbotServiceRewardChooseLocked(mysqli $db,int $uid,array $q,array $pla
     }
     return null;
 }
+/** Observe progress in the existing checkout without changing its price,
+ * acquiring capacity, calling Native or inferring missing proof. An issued
+ * promise is never replaced by a different current rule in this view. */
+function achbotServiceRewardCheckoutProgress(mysqli $db,array $view): ?array {
+    $pay=$view['pay'];$uid=(int)$pay['user_id'];$q=$view['quote'];$plan=$view['plan'];
+    // Unselected method-specific prices/rewards are not one common basis.
+    if (isset($view['context']['service_offers'])) return null;
+    $promised=$view['context']['service_reward']??null;
+    return achbotAudienceConsistent($db,false,static function()use($db,$uid,$q,$plan,$promised):?array {
+        $now=time();$rules=achbotPromotionActiveCandidates($db,$now,'reward');
+        if (!$rules) return null;
+        $user=achbotProviderRow($db,'SELECT MIN(id) AS id,COUNT(*) AS n FROM users WHERE userid=?','i',[$uid]);
+        if ((int)($user['n']??0)!==1) return null;
+        if (($q['order_id']??0)>0) {
+            $order=achbotProviderRow($db,'SELECT * FROM orders_list WHERE id=? AND userid=? AND status=1','ii',[$q['order_id'],$uid]);
+            if ($order!==null) $q['_subject']=achbotServiceSubjectLocalContext($order,achbotServiceSubjectClock($db));
+        }
+        $base=achbotServiceRewardBase($q);usort($rules,'achbotPromotionPriorityCompare');$progress=null;
+        foreach ($rules as $rule) {
+            $terms=achbotPromotionTerms($rule,$now);
+            if ($terms===null||!achbotServiceRewardStackAllowed($q,$terms)) continue;
+            $reason=null;$unknown=false;$attr=null;$memo=null;$candidate=[];
+            $fact=achbotPromotionEvaluate($db,$rule,$uid,$base,$plan,$now,false,false,(int)$user['id'],
+                $reason,$unknown,$attr,false,null,$memo,$candidate);
+            if ($unknown) return null;
+            if ($fact!==null) {
+                if ($promised===null||$fact['id']!==$promised['id']||$fact['revision']!==$promised['revision']) return null;
+                return $candidate?:null;
+            }
+            if ($candidate&&$progress===null) $progress=$candidate;
+        }
+        return $promised===null?$progress:null;
+    });
+}
 /** A stored promise is immutable. Recompute its amount/tier from the
  * original final price and retained original selection, never from live
  * policy or the Wallet balance at settlement. */
@@ -213,15 +247,53 @@ function achbotServiceRewardSettleLocked(mysqli $db,int $uid,int $id,int $primar
     }
     return $result;
 }
+/** Reproduce a verified deferred award observation from its immutable
+ * original claim. This is not a promise of another credit. The observation
+ * remains historically true if a later credit succeeds before delivery. */
+function achbotServiceRewardPendingSourceLocked(mysqli $db,array $op,array $quote): ?array {
+    $claim=achbotServiceRewardClaimLocked($db,$op,$quote);
+    if ($claim===null) return null;
+    [, $row,$fact]=$claim;
+    if (!in_array($row['state'],['held','consumed'],true)||
+        !((int)($amount=achbotServiceRewardEarnedAmount($op,$quote,$fact))>0)) return null;
+    if (achbotServiceRewardSuccessLocked($db,$op,$quote,achbotWalletLockOwnerLocked($db,(int)$op['userid']),$fact)!==$amount)
+        throw new RuntimeException('service_reward_notice_amount');
+    $fingerprint=hash('sha256',achbotServiceJson(['service_reward_pending',(int)$op['id'],
+        (int)$op['userid'],(int)$op['user_row_id'],$op['quote_sha256'],(int)$row['id'],$amount]));
+    return ['fingerprint'=>$fingerprint,'state'=>$row['state'],'content'=>[
+        'text'=>achbotMessageHtml('wallet_promotion.service_reward_pending',['bonus'=>number_format($amount)]),
+        'keys'=>null,'mode'=>'HTML']];
+}
+function achbotServiceRewardNotifyDeferred(mysqli $db,int $uid,int $id): void {
+    try {
+        if (!$db->begin_transaction()) throw new RuntimeException('service_reward_notice_begin');
+        [$op,$quote]=achbotServiceReadLocked($db,$uid,$id);
+        $source=achbotServiceRewardPendingSourceLocked($db,$op,$quote);
+        if ($source!==null&&$source['state']==='held') {
+            require_once __DIR__.'/FollowupOutbox.php';
+            $old=achbotProviderRow($db,"SELECT id FROM payment_followup_intents
+                WHERE service_operation_id=? AND stage='service_reward_pending' AND role='service_customer'
+                  AND recipient=? FOR UPDATE",'is',[$id,(string)$uid]);
+            if ($old===null) achbotFollowupStoreLocked($db,null,$id,'service_reward_pending','service_customer',
+                'send',(string)$uid,null,$source['fingerprint'],$source['content']);
+        }
+        if (!$db->commit()) throw new RuntimeException('service_reward_notice_commit');
+    } catch (Throwable $e) {
+        try {$db->rollback();} catch (Throwable $ignored) {}
+        achbotDiagnosticEvent('achbot.finance.service_reward_notice_deferred',['service_operation_id'=>$id,'actor_id'=>$uid]+achbotDiagnosticLocalFailure($e),'warning');
+    }
+}
 function achbotServiceRewardTrySettle(mysqli $db,int $uid,int $id,int $primary): ?array {
     try {
         if (!$db->begin_transaction()) throw new RuntimeException('service_reward_begin');
         $result=achbotServiceRewardSettleLocked($db,$uid,$id,$primary);
         if (!$db->commit()) throw new RuntimeException('service_reward_commit');
+        if (($result['status']??null)==='pending') achbotServiceRewardNotifyDeferred($db,$uid,$id);
         return $result;
     } catch (Throwable $e) {
         try {$db->rollback();} catch (Throwable $ignored) {}
         achbotDiagnosticEvent('achbot.finance.service_reward_deferred',['service_operation_id'=>$id,'actor_id'=>$uid]+achbotDiagnosticLocalFailure($e),'error');
+        achbotServiceRewardNotifyDeferred($db,$uid,$id);
         return null;
     }
 }

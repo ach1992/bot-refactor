@@ -151,6 +151,18 @@ function achbotPromotionAdminTargets(mysqli $db,array $config,bool $locked,bool 
             $complete=$complete && $available;
         }
     }
+    // Optional campaign association is authoring/report metadata, never
+    // a live service eligibility predicate. Archived/ended campaigns are
+    // still legitimate historical identities; no campaign lock is needed.
+    if (isset($config['campaign_id'])) {
+        $id=$config['campaign_id'];
+        $row=achbotProviderRow($db,"SELECT title FROM discounts WHERE id=? AND rule_mode='campaign'",'i',[$id]);
+        if (!$inspect&&$row===null) throw new DomainException('promotion_target_unavailable');
+        if ($inspect) {
+            $references['campaignlink'][]=['id'=>$id,'title'=>$row['title']??null,'available'=>$row!==null];
+            $complete=$complete&&$row!==null;
+        }
+    }
     return ['references'=>$references,'complete'=>$complete];
 }
 /** Same quota domain and journal as the existing coupon owner. Do not

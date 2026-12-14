@@ -1939,6 +1939,11 @@ def main():
                     try:step(mode,op,'completed')
                     finally:sql("DROP TRIGGER fixture_service_cashback_fail")
                     assert claim(op,rid)=='held:earned:35:0' and balance()==9930
+                    pending=int(sql(f"SELECT id FROM payment_followup_intents WHERE service_operation_id={op} AND stage='service_reward_pending' AND role='service_customer'"))
+                    # Actual outbox dispatch uses the original earned claim.
+                    assert php(mode,'followup',id=pending)=='acknowledged'
+                    assert sql(f"SELECT COUNT(*) FROM payment_followup_intents WHERE service_operation_id={op} AND stage='service_reward_pending'")=='1'
+
                     assert sql(f"SELECT successful_at_us IS NOT NULL FROM service_operations WHERE id={op}")=='1'
                     report=php(mode,'promotion_report',rule=rid)
                     assert report['promised']==0 and report['pending']==35 and report['bonus']==0 and report['unknown']==0,report
@@ -1949,6 +1954,9 @@ def main():
                     assert report['promised']==0 and report['pending']==0 and report['bonus']==35 and report['unknown']==0 and report['net']==70,report
                     assert php(mode,'service_reward_settle',id=op,actor=uid)['status']=='credited'
                     assert balance()==9965 and len(requests)==wire
+                    assert php(mode,'followup',id=pending)=='acknowledged'
+                    assert sql(f"SELECT COUNT(*) FROM payment_followup_intents WHERE service_operation_id={op} AND stage='service_reward_pending'")=='1'
+
                     assert sql(f"SELECT COUNT(*) FROM wallet_entries WHERE source_kind='wallet_service_reward' AND userid={uid} AND delta_toman=35")=='1'
                     entry=int(sql(f"SELECT wallet_entry_id FROM discount_redemptions WHERE service_operation_id={op} AND discount_id={rid}"))
                     assert sql(f"SELECT COUNT(*) FROM payment_followup_intents WHERE wallet_entry_id={entry} AND role='customer'")=='1'

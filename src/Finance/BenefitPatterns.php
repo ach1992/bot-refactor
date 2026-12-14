@@ -296,6 +296,34 @@ function achbotBenefitPatternSelect(array $pattern,int $value): ?array {
     if (($cadence['kind']??null)==='milestones' && ($chosen===null||$value!==$chosen['threshold'])) return null;
     return $chosen===null?null:['metric'=>$pattern['metric'],'value'=>$value,'threshold'=>$chosen['threshold'],'effects'=>$chosen['effects']];
 }
+/** Next reachable count threshold, not a reservation or prediction.
+ * Only the explicitly candidate-inclusive count/streak contract supports
+ * this projection. All other metrics remain ordinary quote evaluations. */
+function achbotBenefitPatternNextCount(array $pattern,int $prior): ?int {
+    if (($pattern['metric']??null)!=='history'||empty($pattern['candidate'])||$prior<0||$prior===PHP_INT_MAX) return null;
+    $h=$pattern['history'];$leaf=$h['kind']==='activity'?$h:$h['value'];
+    if (!in_array($leaf['measure'],['count','streak'],true)) return null;
+    $minimum=$prior+1;$cadence=$pattern['cadence']??[];
+    if (($cadence['kind']??null)==='milestones') {
+        foreach ($pattern['tiers'] as $tier)
+            if ($tier['threshold']>=$minimum) return $tier['threshold'];
+        return null;
+    }
+    $next=max($minimum,$pattern['tiers'][0]['threshold']);
+    if (($cadence['kind']??null)==='every') {
+        $interval=$cadence['interval'];$rem=$next%$interval;
+        $add=$rem===0?0:$interval-$rem;
+        if ($next>PHP_INT_MAX-$add) return null;
+        $next+=$add;
+    } elseif (!isset($cadence['kind'])&&$prior>=$pattern['tiers'][0]['threshold']) {
+        // For a repeating tier show progress towards the next increase.
+        $next=null;
+        foreach ($pattern['tiers'] as $tier)
+            if ($tier['threshold']>=$minimum) {$next=$tier['threshold'];break;}
+        if ($next===null) return null;
+    }
+    return achbotBenefitPatternSelect($pattern,$next)===null?null:$next;
+}
 function achbotBenefitPatternResolve(array $terms,array $base,?int $historyValue=null): ?array {
     $pattern=$terms['config']['benefit_pattern']??null;
     if ($pattern===null) return null;

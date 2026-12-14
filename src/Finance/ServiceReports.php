@@ -366,6 +366,13 @@ function achbotServiceReportValidateLocked(mysqli $db,array $op,array $quote,arr
             $r['kind']!=='send' || $r['message_id']!==null) return null;
         $stage=$match[1];
     }
+    if ($stage==='service_reward_pending') {
+        if ($r['role']!=='service_customer'||$r['kind']!=='send'||$r['message_id']!==null||
+            (string)$r['recipient']!==(string)$op['userid']) return null;
+        require_once __DIR__.'/ServiceRewards.php';
+        $source=achbotServiceRewardPendingSourceLocked($db,$op,$quote);
+        return $source===null?null:achbotFollowupDecodePacket($db,null,$r,$source['fingerprint']);
+    }
     if ($stage==='service_resolution') {
         if ($r['kind']!=='send' || $r['message_id']!==null) return null;
         if ($r['role']==='service_customer') {

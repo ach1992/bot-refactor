@@ -1086,6 +1086,34 @@ def main():
         r=campaign_discard(r)
         assert sql("SELECT COUNT(*) FROM discounts WHERE title='Exact subject conditions fixture'")=='0'
         cases.append('actual_typed_subject_transaction_editor_draft_preview_and_discard')
+        # Presets use the actual draft editor and remain editable. Linking
+        # an inactive campaign is descriptive, not an eligibility condition.
+        linked=campaign('Preset linked campaign',rule_config(['standard']),amount=10,active=0)
+        before=sql("SELECT COUNT(*) FROM discounts")
+        r=open_edit('reward');r=admin(text='Editable renewal preset fixture')
+        r=guide(guide(r,'section_benefits'),'field_pattern')
+        r=guide(guide(r,'pattern_presets'),'pattern_preset_renew_every')
+        c=working()['draft']['config']
+        assert c['routes']==['renew','auto_renew'] and c['benefit_pattern']['history']['identity']=='reference',c
+        assert c['benefit_pattern']['cadence']=={'kind':'every','interval':3},c
+        r=guide(r,'pattern_edit_0');r=admin(text='3 | 12500')
+        assert working()['draft']['config']['benefit_pattern']['tiers'][0]['effects']['money']=={'type':'amount','amount':12500},working()
+        r=guide(r,'pattern_every');r=admin(text='4')
+        assert working()['draft']['config']['benefit_pattern']['cadence']['interval']==4,working()
+        r=guide_home(guide(r,'return'))
+        r=guide(guide(r,'section_scope'),'field_campaignlink')
+        r=guide(r,'toggle_'+str(linked));r=guide(r,'confirm_selection')
+        assert working()['draft']['config']['campaign_id']==linked,working()
+        r=guide(r,'field_campaignlink');r=guide(r,'toggle_'+str(linked));r=guide(r,'confirm_selection')
+        assert 'campaign_id' not in working()['draft']['config'],working()
+        r=guide(r,'field_campaignlink');r=guide(r,'toggle_'+str(linked));r=guide(r,'confirm_selection')
+        r=guide_home(r);r=guide(r,'preview')
+        assert any(b.endswith('_confirm') for b in buttons(r)),r
+        r=guide(r,'preview_back');r=campaign_discard(r)
+        assert sql("SELECT COUNT(*) FROM discounts")==before
+        assert sql("SELECT COUNT(*) FROM discounts WHERE title='Editable renewal preset fixture'")=='0'
+        cases.append('actual_editable_reward_preset_and_optional_campaign_association')
+
         # One representative commercial projection covers the complete
         # policy, including literal long text and all reference dimensions.
         # Use real guided route entry, not a parallel renderer or test writer.

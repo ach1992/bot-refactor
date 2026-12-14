@@ -1150,6 +1150,34 @@ empty usage history. New purchases continue to use the whole-rule and
 customer allowances. This limits eligibility for the optional benefit,
 not ordinary service access.
 
+The read-only CommercialQuote reward projection uses the original selected
+post-discount basis and supports hypothetical reward rules without
+reserving or earning them. For a known candidate-inclusive count or streak,
+`reward_progress` is an optional conditional observation with verified
+count, next threshold and customer/subscription scope. It is suppressed
+when required facts, capacity, award identity or the common price are
+unavailable. No amount of progress guarantees a future payment or changes
+a sealed quote. The existing checkout card displays a common reward even
+for managed renewal or extension; method-specific promises remain beside
+the original choices. A verified deferred settlement may stage one
+customer outbox notice of the historical pending observation; later credit
+uses its own original Wallet movement and confirmation. A deferred notice
+never triggers another Native operation or a second credit.
+
+Editable draft presets use the same native pattern and condition tree
+(e.g. order-value/quantity, cumulative spend, first purchase/top-up,
+repeat or escalating same-subscription renewals, early streaks and
+continuous auto-renewal). Explicit template selection pre-fills sample
+routes and tiers; other fields are preserved and added subject conditions
+are AND-composed. No template is an activation or financial default.
+Coupon, gift, top-up and service reward rules may optionally retain
+`campaign_id` as a descriptive association to an existing campaign.
+It is not a second eligibility predicate and does not follow campaign
+pause/end. Customer agent/non-agent, original transaction quantity,
+price (including explicit zero), scope, stacking and method predicates
+remain the shared configurable eligibility controls; ordinary valid
+service is never restricted by the optional benefit.
+
 Reports distinguish reserved before success, earned but pending credit,
 actually credited, verified partial resolution, released and unknown
 evidence. No automatic clawback or retroactive payout.
