@@ -64,18 +64,10 @@ function achbotAudienceLifecycleDefinition(array $node,int $now): array {
 /** Each original can contribute once. Resolution is distinct from full
  * completion even when a retained partial BUY has stage completed. */
 function achbotAudienceServiceLifecycleFact(array $row,array $node,int $now,?array $original): ?bool {
-    if ($original===null) return null;
+    if ($original===null||!achbotServiceOriginalLifecycleValid($row,$original)) return null;
     $q=$original['quote']['request'];$money=$original['money'];
     $stage=$row['stage'];$resolution=$row['resolution_kind'];
-    if (!in_array($stage,['awaiting_funds','funded','prepared','dispatching','applied','completed','cancelled'],true)) return null;
-    $cancelled=(int)$row['cancelled_count'];
-    $resolved=$resolution!==null;
-    if ($resolved) {
-        try {$shape=achbotServiceResolutionShape($row,$q);}
-        catch (RuntimeException|InvalidArgumentException $e) {return null;}
-        if ($money['refunded']!==$shape['amount']||
-            ($shape['amount']>0&&(int)$row['refund_actor']!==(int)$row['resolved_by'])) return null;
-    } elseif ($cancelled!==0||$row['resolved_at']!==null||$row['resolved_by']!==null||$money['refunded']!==0) return null;
+    $cancelled=(int)$row['cancelled_count'];$resolved=$resolution!==null;
     $status=$node['status'];$event=$node['basis']==='event';
     $full=$stage==='completed'&&!$resolved;
     $active=in_array($stage,['funded','prepared','dispatching','applied'],true)&&!$resolved;
@@ -119,8 +111,7 @@ function achbotAudienceServiceLifecycleCounts(mysqli $db,array $node,int $now,ar
         $legacy[$old]=achbotServiceHistoryTypes()[$old][0];
     }
     [$owner,$params]=achbotAudienceIn('o.userid',$uids);
-    $columns=achbotServiceOriginalProjection()+['resolved_by'=>'o.resolved_by','resolved_at'=>'o.resolved_at',
-        'failure_code'=>'o.failure_code','refund_actor'=>'f.actor_userid','admitted_ts'=>"FLOOR(UNIX_TIMESTAMP(o.created_at))",
+    $columns=achbotServiceOriginalLifecycleProjection()+['failure_code'=>'o.failure_code','admitted_ts'=>"FLOOR(UNIX_TIMESTAMP(o.created_at))",
         'funded_ts'=>"TIMESTAMPDIFF(SECOND,'1970-01-01 00:00:00',d.created_at)",
         'resolved_ts'=>"FLOOR(UNIX_TIMESTAMP(o.resolved_at))"];
     $plan="CAST(JSON_VALUE(o.quote_payload,'$.request.plan_id') AS UNSIGNED)";

@@ -386,65 +386,83 @@ function achbotServiceSalesSummary(mysqli $db,array $windows,int $now,array $exc
         'unfinished'=>(int)$unfinished['total']];
 }
 
-/** A completion window differs from the existing request-time statistics.
- * A confirmed original operation's terminal update proves completion;
- * a partial resolution has a resolution time, not a completion time.
- * Historical unbound invoices establish success but may lack event time. */
+/** Reminder scope uses the same original operation kinds as verified
+ * commercial history, including both manual and automatic renewal. */
 function achbotServiceCompletionMetrics(mixed $metrics): array {
     if (!is_array($metrics)||!array_is_list($metrics)||!$metrics ||
         array_diff($metrics,array_keys(achbotServiceHistoryTypes())) ||
         count(array_unique($metrics))!==count($metrics)) throw new InvalidArgumentException('service_history_metric');
     return $metrics;
 }
+/** Full success and its instant come from the shared original evidence
+ * owner. A legacy verified full success may have temporal bounds, but
+ * the mutable last-write time is never an exact completion instant. */
 function achbotServiceCompletionAfterFact(array $row,int $anchor,int $now): ?bool {
+    $original=achbotServiceOriginalFacts($row);
+    if ($original===null||!achbotServiceOriginalLifecycleValid($row,$original)) return null;
+    if ($row['resolution_kind']!==null || in_array($row['stage'],['cancelled','awaiting_funds'],true)) return false;
+    if ($row['stage']!=='completed') return null;
+    $fact=achbotServiceFullSuccessFact($row);
+    if ($fact===null) return null;
+    if ($fact['successful_at_us']!==null) {
+        $second=intdiv($fact['successful_at_us'],1000000);
+        // ACK precision is a whole second; never guess an ordering within it.
+        return $second>$now||$second===$anchor?null:$second>$anchor;
+    }
     $created=achbotCustomerHistoryInteger($row['created']);
     $updated=achbotCustomerHistoryInteger($row['updated']);
-    if ($row['stage']==='cancelled' || $row['stage']==='awaiting_funds') return false;
-    if ($row['stage']!=='completed') return null;
-    if ($created!==null && $created>$anchor && $created<=$now &&
-        ($updated===null || $updated<=$now)) return true;
-    // Same-second evidence is ambiguous because the retained ACK may have
-    // only whole-second precision. Do not infer a strict temporal ordering.
-    if ($updated===null || $updated<=0 || $updated>$now ||
-        ($created!==null && $updated<$created)) return null;
+    if ($created===null||$created<=0||$created>$now) return null;
+    // A verified original cannot complete before its admission. A current
+    // completed row whose last write precedes the ACK was already final by
+    // that bound. A last write AFTER the ACK proves no such ordering.
+    if ($updated===null||$updated<$created||$updated>$now) return null;
+    if ($created>$anchor) return true;
     if ($updated<$anchor) return false;
-    if ($updated===$anchor || $row['resolution']!==null || $row['historical']) return null;
-    return true;
+    return null;
 }
-/** Read only existing operation and historical invoice evidence. A funded
- * but unresolved operation is not a known negative. No fabricated event
- * time for legacy receipts or partial resolution. Bounded owner pages. */
+/** One bounded owner page; use original quote/ledger/identity evidence
+ * and keep missing proof unknown. Legacy unbound invoices cannot prove a
+ * successful operation, independently of receipt or update timestamps. */
 function achbotServiceNoCompletionAfter(mysqli $db,array $metrics,array $uids,array $anchors,int $now,bool $locked): array {
     $metrics=achbotServiceCompletionMetrics($metrics);
     $result=array_fill_keys($uids,null);
     if (!$anchors) return $result;
-    $types=array_intersect_key(achbotServiceHistoryTypes(),array_fill_keys($metrics,true));
-    $ids=array_keys($anchors);
+    require_once __DIR__.'/ServiceConversionFacts.php';
+    $ids=array_keys($anchors);$predicates=[];$successMetrics=[];
+    foreach (achbotServiceSuccessMetrics() as $name=>[$metric,$kind,$command]) {
+        if (!in_array($metric,$metrics,true)) continue;
+        $successMetrics[]=$name;$predicates[]="(o.kind='$kind' AND o.command_kind='$command')";
+    }
     [$owner,$params]=achbotAudienceIn('o.userid',$ids);
-    $kinds=array_column($types,1);
-    $kindSql=implode(',',array_fill(0,count($kinds),'?'));
-    $command="(o.command_kind='checkout'".(in_array('renew',$metrics,true)?" OR o.command_kind='automatic_renewal'":"").")";
-    $sql="SELECT o.userid AS uid,o.stage,FLOOR(UNIX_TIMESTAMP(o.created_at)) AS created,
-        FLOOR(UNIX_TIMESTAMP(o.updated_at)) AS updated,o.resolution_kind AS resolution,0 AS historical
-        FROM service_operations o WHERE ".$owner." AND o.kind IN (".$kindSql.") AND ".$command.($locked?' FOR UPDATE':'');
+    $columns=achbotServiceOriginalLifecycleProjection()+[
+        'created'=>'FLOOR(UNIX_TIMESTAMP(o.created_at))','updated'=>'FLOOR(UNIX_TIMESTAMP(o.updated_at))'];
     $counts=achbotAudienceEvidenceCounts($ids);
-    $q=achbotProviderStatement($db,$sql,str_repeat('i',count($params)).str_repeat('s',count($kinds)),[...$params,...$kinds]);
-    try {foreach ($q->get_result() as $r) {
-        $uid=(int)$r['uid'];$r['historical']=false;
-        achbotAudienceEvidenceObserve($counts,$uid,achbotServiceCompletionAfterFact($r,$anchors[$uid],$now));
-    }} finally {$q->close();}
-    // Keep the same original historical-success predicate as service
-    // activity; an unbound receipt can lack a trustworthy completion time.
-    [$owner,$params]=achbotAudienceIn('p.user_id',$ids);
-    $historical=achbotServiceSalesSources($locked,$metrics)['historical'];
-    $q=achbotProviderStatement($db,"SELECT p.user_id AS uid,'completed' AS stage,p.request_date AS created,
-        FLOOR(UNIX_TIMESTAMP(p.updated_at)) AS updated,NULL AS resolution,1 AS historical
-        FROM ".$historical['completed_from'].' WHERE '.$owner.' AND ('.$historical['completed'].')'.($locked?' FOR UPDATE':''),
+    $q=achbotProviderStatement($db,'SELECT o.userid,'.achbotServiceOriginalEvidenceJson($columns).
+        ' FROM service_operations o'.($locked?' FORCE INDEX (idx_service_owner)':'').achbotServiceConversionJoins().
+        ' LEFT JOIN users u ON u.userid=o.userid WHERE '.$owner.' AND ('.implode(' OR ',$predicates).')'.
+        ($locked?' FOR UPDATE':''),str_repeat('i',count($params)),$params);
+    try {
+        if (!$q->bind_result($uid,$raw)) throw new RuntimeException('campaign_service_history_read');
+        while (($ok=$q->fetch())===true) {
+            try {$row=json_decode((string)$raw,true,64,JSON_THROW_ON_ERROR);}
+            catch (JsonException $e) {$row=null;}
+            $uid=(int)$uid;
+            achbotAudienceEvidenceObserve($counts,$uid,is_array($row)?achbotServiceCompletionAfterFact($row,$anchors[$uid],$now):null);
+        }
+        if ($ok===false||$q->errno) throw new RuntimeException('campaign_service_history_read');
+    } finally {$q->close();}
+    // Reuse the verified-history owner's unbound legacy receipt predicate,
+    // not the old sales-report interpretation of paid-looking records.
+    [, $historical]=achbotServiceSuccessActivitySources($successMetrics,$locked);
+    [$owner,$params]=achbotAudienceIn($historical['owner'],$ids);
+    $q=achbotProviderStatement($db,'SELECT '.$historical['owner'].' FROM '.$historical['from'].
+        ' WHERE '.$owner.' AND ('.$historical['predicate'].')'.($locked?' FOR UPDATE':''),
         str_repeat('i',count($params)),$params);
-    try {foreach ($q->get_result() as $r) {
-        $uid=(int)$r['uid'];$r['historical']=true;
-        achbotAudienceEvidenceObserve($counts,$uid,achbotServiceCompletionAfterFact($r,$anchors[$uid],$now));
-    }} finally {$q->close();}
+    try {
+        if (!$q->bind_result($uid)) throw new RuntimeException('campaign_service_history_read');
+        while (($ok=$q->fetch())===true) achbotAudienceEvidenceObserve($counts,(int)$uid,null);
+        if ($ok===false||$q->errno) throw new RuntimeException('campaign_service_history_read');
+    } finally {$q->close();}
     foreach ($counts as $uid=>$c) $result[$uid]=achbotAudienceLowerBoundFact($c['count'],$c['unknown'],['operator'=>'exactly','value'=>0]);
     return $result;
 }

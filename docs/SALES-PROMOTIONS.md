@@ -39,10 +39,17 @@ of this campaign. Holds do not count as consumption, while restored uses
 still count as historical consumption. Optional conditions independently
 test no successful selected service operation since the actual Telegram ACK
 and current customer membership/capacity for this campaign (not a checkout
-quote or a reservation). Native service operation completion evidence and
-retained ACKs are used; ambiguous or compacted evidence is not known zero.
-Conditions use the shared tree; unknown evidence does not establish a
-positive match.
+quote or a reservation). The reminder uses the same verified original
+operation identity, quote, funding and resolution evidence as commercial
+success history, including manual and automatic renewal. Compare the
+original successful_at_us to the retained actual ACK; same-second ordering
+is unknown. A verified legacy full success without an exact instant can
+only be ordered by strict admission/terminal-record bounds, never by
+treating updated_at as the success instant. Unbound paid-looking receipts,
+invalid evidence and unresolved funded operations are unknown; confirmed
+partial retention, refunds, cancellation and unfunded drafts are not full
+successes. Compacted missing ACK evidence is not known zero. Conditions
+use the shared tree; unknown evidence does not establish a positive match.
 
 Private preview and saving never enqueue customer messages. Final campaign
 confirmation materializes linked automation templates in the same transaction;

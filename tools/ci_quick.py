@@ -557,6 +557,7 @@ REQUIRED_SCENARIOS = {
         "campaign_stage_parent_pause_resume_end_and_no_late_replay",
         "campaign_stage_missing_end_is_draft_only",
         "campaign_stage_completion_since_actual_ack_and_current_capacity",
+        "campaign_stage_verified_original_success_ack_bounds_and_unknown_recipient_counts",
         "campaign_stage_cancel_in_flight_actual_ack_review_and_archived_removal",
         "campaign_stage_smart_deep_cleanup_retained_ack_and_unknown",
         "campaign_stage_waiting_edit_reconciles_grace_conditions_and_pause",

@@ -49,7 +49,7 @@ try {
         'preview'=>achbotPromotionDraftPreview($db,$actor,9001,$s['key'],$s['action'],$now),
         'apply'=>tx($db,fn()=>achbotPromotionDraftApplyLocked($db,$actor,9001,$s['key'],$s['action'],$s['token'],$now)),
         'slice'=>achbotAutomationSlice($db,9001,$now),
-        'probe'=>tx($db,fn()=>achbotAudienceRichFactRead($db,$s['node'],$now,$s['uids'],true)),
+        'probe'=>tx($db,fn()=>achbotAudienceRichFactRead($db,$s['node'],$now,$s['uids'],$s['locked']??true)),
         'cleanup_dependencies'=>achbotCampaignStageCleanupDependencies($db,$s['jobs']),
         'group_dependencies'=>achbotPromotionSegmentDependencies($db,$id,$now),
         'cleanup_preview'=>achbotBroadcastCleanupPreview($db,$actor,9001,$s['mode'],'j'.$id),
@@ -186,10 +186,10 @@ def verify_campaign_stages():
             UPDATE broadcast_recipients SET delivery_state='unknown',attempted_at=FROM_UNIXTIME({t+80}),resolved_at=FROM_UNIXTIME({t+80}) WHERE broadcast_id={j} AND userid=1003;
             UPDATE broadcast_recipients SET delivery_state='rejected',attempted_at=FROM_UNIXTIME({t+80}),resolved_at=FROM_UNIXTIME({t+80}),error_code=403 WHERE broadcast_id={j} AND userid=1004;
             UPDATE send_list SET state=3 WHERE id={j}""")
-        payload='{"request":{"order_id":0,"server_id":2,"plan_id":11,"quantity":1,"kind":"BUY","price":0}}'
-        sql(f"""INSERT INTO service_operations(command_kind,command_ref,user_row_id,userid,kind,quote_payload,quote_sha256,price_toman,stage,created_at,updated_at)
+        payload='{"request":{"order_id":0,"server_id":2,"plan_id":11,"quantity":1,"kind":"BUY","price":0},"target":{"provider":"fixture","physical":"original-buy"}}'
+        sql(f"""INSERT INTO service_operations(command_kind,command_ref,user_row_id,userid,kind,quote_payload,quote_sha256,price_toman,stage,reserved_count,created_at,updated_at,successful_at_us)
             SELECT 'checkout',CONCAT('fixture-',userid),id,userid,'BUY','{payload}',SHA2('{payload}',256),0,
-                IF(userid=1006,'funded','completed'),FROM_UNIXTIME({t+80}),FROM_UNIXTIME({t+100})
+                IF(userid=1006,'funded','completed'),1,FROM_UNIXTIME({t+80}),FROM_UNIXTIME({t+100}),IF(userid=1006,NULL,{(t+100)*1000000})
             FROM users WHERE userid IN (1002,1005,1006);
             INSERT INTO discount_redemptions(discount_id,service_operation_id,userid,state,held_at,consumed_at,restored_at,terminal_reason)
             SELECT {c},id,userid,CASE userid WHEN 1002 THEN 'consumed' WHEN 1005 THEN 'restored' ELSE 'held' END,
@@ -254,11 +254,15 @@ def verify_campaign_stages():
         # The event anchor is actual ACK, not the first scheduled slot,
         # request time, payment time or latest date of a copied stage.
         t3=t2+1000
+        # Extra isolated users are only opted into this fixture's cohort.
+        extra=list(range(1010,1024))
+        sql("INSERT INTO users(userid,name,username,wallet,date,first_start,step,marketing_consent,marketing_revision,marketing_changed_at) VALUES "+
+            ','.join(f"({u},'Completion fixture','fixture',0,'1700000000','sent','none',1,1,UTC_TIMESTAMP(6))" for u in extra))
         initial=stage('Completion initial')
         follow=stage('Completion condition',value=60)
         follow['conditions']={'kind':'all','conditions':[
             {'kind':'stage_ack','stage':initial['key']},
-            {'kind':'stage_no_success','stage':initial['key'],'metrics':['renew']},
+            {'kind':'stage_no_success','stage':initial['key'],'metrics':['renew','buy']},
             {'kind':'campaign_eligible'}]}
         follow['message']['group']='all'
         d=campaign([initial,follow],title='Completion fixture',start=t3,end=t3+600)
@@ -271,25 +275,106 @@ def verify_campaign_stages():
         sql(f"""UPDATE broadcast_recipients SET delivery_state='acknowledged',attempted_at=FROM_UNIXTIME({t3+10}),resolved_at=FROM_UNIXTIME({t3+10}) WHERE broadcast_id={j3} AND userid<>1003;
             UPDATE broadcast_recipients SET delivery_state='unknown',attempted_at=FROM_UNIXTIME({t3+10}),resolved_at=FROM_UNIXTIME({t3+10}) WHERE broadcast_id={j3} AND userid=1003;
             UPDATE send_list SET state=3 WHERE id={j3}""")
-        payload='{"request":{"order_id":1,"server_id":2,"plan_id":11,"quantity":1,"kind":"RENEW","price":0}}'
-        sql(f"""INSERT INTO service_operations(command_kind,command_ref,user_row_id,userid,kind,quote_payload,quote_sha256,price_toman,stage,created_at,updated_at)
-            SELECT IF(userid=1002,'automatic_renewal','checkout'),CONCAT('completion-',userid),id,userid,'RENEW','{payload}',SHA2('{payload}',256),0,
-                IF(userid=1004,'dispatching','completed'),FROM_UNIXTIME({t3-30}),
-                FROM_UNIXTIME(CASE userid WHEN 1001 THEN {t3-1} WHEN 1005 THEN {t3+10} ELSE {t3+20} END)
-            FROM users WHERE userid IN (1001,1002,1004,1005);
-            INSERT INTO discount_redemptions(discount_id,service_operation_id,userid,state,held_at)
-            SELECT {c3},id,userid,'held',FROM_UNIXTIME({t3+15}) FROM service_operations WHERE command_ref='fixture-1006'""")
+        ack=t3+10
+        def original(uid,*,kind='RENEW',command='checkout',stage='completed',created=None,updated=None,
+                     success=None,price=0,quantity=1,resolution=None,cancelled=0,invalid=False):
+            created=ack-40 if created is None else created
+            updated=ack+20 if updated is None else updated
+            request=dict(order_id=0 if kind=='BUY' else 1,server_id=2,plan_id=11,quantity=quantity,kind=kind,price=price)
+            payload=json.dumps(dict(request=request,target=dict(provider='fixture',physical=f'original-{uid}-{kind}')),separators=(',',':'))
+            digest="REPEAT('0',64)" if invalid else f"SHA2('{payload}',256)"
+            if command=='checkout':
+                ptype={'BUY':'BUY_SUB','RENEW':'RENEW_ACCOUNT','ADD_VOLUME':'INCREASE_VOLUME_7','ADD_TIME':'INCREASE_DAY_7'}[kind]
+                ref=int(sql(f"INSERT INTO pays(hash_id,user_id,type,price,request_date,state) VALUES ('completion-{uid}-{kind}',{uid},'{ptype}',{price},{created},'paid_with_wallet'); SELECT LAST_INSERT_ID()"))
+            else:ref=f'completion-auto-{uid}'
+            oid=int(sql(f"""INSERT INTO service_operations(command_kind,command_ref,user_row_id,userid,kind,quote_payload,quote_sha256,price_toman,stage,created_at,updated_at)
+                SELECT '{command}','{ref}',id,userid,'{kind}','{payload}',{digest},{price},'awaiting_funds',FROM_UNIXTIME({created}),FROM_UNIXTIME({updated})
+                FROM users WHERE userid={uid}; SELECT LAST_INSERT_ID()"""))
+            funded=stage not in ('awaiting_funds','cancelled') or resolution is not None
+            debit='NULL';refund='NULL'
+            if price and funded:
+                debit=sql(f"""INSERT INTO wallet_entries(source_kind,source_ref,leg,user_row_id,userid,delta_toman,balance_before,balance_after,actor_userid,created_at)
+                    SELECT 'service_debit','{oid}',0,id,userid,-{price},{price},0,userid,FROM_UNIXTIME({created}) FROM users WHERE userid={uid}; SELECT LAST_INSERT_ID()""")
+            if resolution=='refunded' and price:
+                amount=price if kind!='BUY' else price-price//quantity*(quantity-cancelled)-min(quantity-cancelled,price%quantity)
+                refund=sql(f"""INSERT INTO wallet_entries(source_kind,source_ref,leg,user_row_id,userid,delta_toman,balance_before,balance_after,actor_userid,created_at)
+                    SELECT 'service_refund','{oid}',0,id,userid,{amount},0,{amount},9001,FROM_UNIXTIME({updated}) FROM users WHERE userid={uid}; SELECT LAST_INSERT_ID()""")
+            terminal=(f",resolution_kind='{resolution}',resolved_by=9001,resolved_at=FROM_UNIXTIME({updated}),cancelled_count={cancelled},refund_entry_id={refund}" if resolution else '')
+            sql(f"UPDATE service_operations SET stage='{stage}',reserved_count={quantity if funded and kind=='BUY' else 0},debit_entry_id={debit},successful_at_us={success if success is not None else 'NULL'}{terminal} WHERE id={oid}")
+            if command=='checkout':
+                paystate='expired' if stage=='cancelled' else ('pending' if stage=='awaiting_funds' else 'paid_with_wallet')
+                sql(f"UPDATE pays SET checkout_operation_id={oid},state='{paystate}' WHERE id={ref}")
+            return oid
+        # Verified exact completion overrides mutable last-write time.
+        original(1001,success=(ack-1)*1000000+900000,updated=ack+30)
+        original(1002,command='automatic_renewal',success=(ack+1)*1000000)
+        original(1004,stage='dispatching')
+        original(1005,success=ack*1000000+999999)
+        sql(f"INSERT INTO discount_redemptions(discount_id,service_operation_id,userid,state,held_at) SELECT {c3},id,userid,'held',FROM_UNIXTIME({t3+15}) FROM service_operations WHERE command_ref='fixture-1006'")
+        # Verified historical originals: only strict temporal bounds,
+        # never infer exact success from the mutable updated_at.
+        original(1010,created=ack+1,updated=ack+20)
+        original(1011,created=ack-40,updated=ack-1)
+        original(1012,created=ack-40,updated=ack+20)
+        sql(f"INSERT INTO pays(hash_id,user_id,type,price,request_date,state,updated_at) VALUES ('completion-legacy-unbound',1013,'RENEW_ACCOUNT',100,{ack+1},'paid_with_wallet',FROM_UNIXTIME({ack+20}))")
+        original(1014,kind='BUY',price=100,quantity=2,resolution='refunded',cancelled=1,created=ack+1)
+        original(1015,price=100,stage='cancelled',resolution='refunded',cancelled=1,created=ack+1)
+        original(1016,stage='cancelled',created=ack+1)
+        original(1017,stage='awaiting_funds',created=ack+1)
+        original(1018,success=(ack+1)*1000000,invalid=True)
+        paid_original=original(1019,success=(ack+1)*1000000,price=100)
+        original(1020,kind='ADD_VOLUME',success=(ack+1)*1000000)
+        original(1021,success=(ack+1000)*1000000)
+        original(1022,stage='cancelled',resolution='closed',price=100,created=ack+1)
+        # A proved post-ACK success defeats an unknown competing original.
+        original(1023,success=(ack+2)*1000000)
+        sql(f"INSERT INTO pays(hash_id,user_id,type,price,request_date,state) VALUES ('completion-legacy-unknown-also',1023,'RENEW_ACCOUNT',100,{ack+1},'paid')")
+        uids=list(range(1001,1007))+extra
+        expected={'1001':True,'1002':False,'1003':None,'1004':None,'1005':None,'1006':None,
+                  '1010':False,'1011':True,'1012':None,'1013':None,'1014':True,'1015':True,
+                  '1016':True,'1017':True,'1018':None,'1019':False,'1020':True,'1021':None,
+                  '1022':True,'1023':False}
+        node={'kind':'campaign_no_success_after_ack','broadcast':j3,'metrics':['renew','buy']}
         deps=call('cleanup_dependencies',jobs=[j3]);assert len(deps)==1 and deps[0]['id']==fr and deps[0]['occurrences']==[j3],deps
+        before=sql('CHECKSUM TABLE service_operations,pays,wallet_entries,discount_redemptions')
+        assert call('probe',node=node,uids=uids,now=t3+60)==expected
+        assert call('probe',node=node,uids=uids,now=t3+60,locked=False)==expected
+        assert call('probe',node=dict(node,metrics=['volume']),uids=[1020,1014],now=t3+60)=={'1020':False,'1014':True}
+        assert sql('CHECKSUM TABLE service_operations,pays,wallet_entries,discount_redemptions')==before
+        # Invalid journal binding and owner identity are also unknown,
+        # never a verified success even with a valid quote and exact clock.
+        sql(f"UPDATE wallet_entries SET source_kind='fixture_invalid_debit' WHERE source_kind='service_debit' AND source_ref='{paid_original}'")
+        assert call('probe',node=node,uids=[1019],now=t3+60)=={'1019':None}
+        sql(f"UPDATE wallet_entries SET source_kind='service_debit' WHERE source_kind='fixture_invalid_debit' AND source_ref='{paid_original}'")
+        owner=sql("SELECT id FROM users WHERE userid=1019")
+        other=sql("SELECT id FROM users WHERE userid=1010")
+        sql(f"UPDATE service_operations SET user_row_id={other} WHERE id={paid_original}")
+        assert call('probe',node=node,uids=[1019],now=t3+60)=={'1019':None}
+        sql(f"UPDATE service_operations SET user_row_id={owner} WHERE id={paid_original}")
+        # Even an old paid-looking invoice whose request and update precede
+        # the ACK has no verified full-success instant or terminal bound.
+        sql(f"UPDATE pays SET request_date={ack-40},updated_at=FROM_UNIXTIME({ack-1}) WHERE hash_id='completion-legacy-unbound'")
+        assert call('probe',node=node,uids=[1013],now=t3+60)=={'1013':None}
+        sql(f"UPDATE pays SET request_date={ack+1},updated_at=FROM_UNIXTIME({ack+20}) WHERE hash_id='completion-legacy-unbound'")
+        assert sql('CHECKSUM TABLE service_operations,pays,wallet_entries,discount_redemptions')==before
         assert call('slice',now=t3+60) is True
-        assert call('probe',node={'kind':'campaign_no_success_after_ack','broadcast':j3,'metrics':['renew']},
-                    uids=list(range(1001,1007)),now=t3+60)=={'1001':True,'1002':False,'1003':None,'1004':None,'1005':None,'1006':True}
-        sql("UPDATE service_operations SET created_at=DATE_ADD(created_at,INTERVAL 330 MINUTE),updated_at=DATE_ADD(updated_at,INTERVAL 330 MINUTE) WHERE command_ref LIKE 'completion-%'")
-        assert call('probe',node={'kind':'campaign_no_success_after_ack','broadcast':j3,'metrics':['renew']},
-                    uids=list(range(1001,1007)),now=t3+60,zone='non_utc')=={'1001':True,'1002':False,'1003':None,'1004':None,'1005':None,'1006':True}
-        j4=occurrence(fr);assert j4 and recipients(j4)==['1001'],recipients(j4) if j4 else state(fr)
+        j4=occurrence(fr)
+        assert j4 and recipients(j4)==[u for u,f in expected.items() if f is True],recipients(j4) if j4 else state(fr)
         observed=json.loads(sql(f'SELECT audience_snapshot FROM send_list WHERE id={j4}'))
-        assert observed['observations']==dict(matched=1,excluded=2,unknown=3),observed
+        # The 1006 unresolved BUY is also capacity-excluded; known false
+        # dominates the unknown condition. Unknown ACK stays unknown.
+        assert observed['observations']==dict(matched=8,excluded=5,unknown=7),observed
         assert observed['resolved_occurrences']=={initial['key']:j3}
+        assert sql(f'SELECT occurrence_at FROM send_list WHERE id={j4}')==str(t3+60)
+        assert call('slice',now=t3+61) is False
+        # DATETIME operation admission/last-write fields follow the DB
+        # session clock; ACK and successful_at_us remain original UTC.
+        sql("UPDATE service_operations SET created_at=DATE_ADD(created_at,INTERVAL 330 MINUTE),updated_at=DATE_ADD(updated_at,INTERVAL 330 MINUTE)")
+        assert call('probe',node=node,uids=uids,now=t3+60,zone='non_utc')==expected
+        assert call('probe',node=node,uids=uids,now=t3+60,zone='non_utc',locked=False)==expected
+        sql("UPDATE service_operations SET created_at=DATE_SUB(created_at,INTERVAL 330 MINUTE),updated_at=DATE_SUB(updated_at,INTERVAL 330 MINUTE)")
+        sql("UPDATE users SET marketing_consent=0 WHERE userid BETWEEN 1010 AND 1023")
+        cases.append('campaign_stage_verified_original_success_ack_bounds_and_unknown_recipient_counts')
         copied=call('copy',id=c3,now=t3+61)
         assert copied['stages'][1]['conditions']['conditions'][1]['stage']==copied['stages'][0]['key']
         cases.append('campaign_stage_completion_since_actual_ack_and_current_capacity')

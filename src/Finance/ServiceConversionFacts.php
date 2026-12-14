@@ -24,6 +24,11 @@ function achbotServiceOriginalProjection(): array {
         $columns[$field]='o.'.$field;
     return $columns+achbotServiceConversionLedgerProjection()+['owner_row'=>'u.id'];
 }
+/** Shared lifecycle fields for readers which must distinguish a proved
+ * terminal resolution from unresolved or corrupt original evidence. */
+function achbotServiceOriginalLifecycleProjection(): array {
+    return achbotServiceOriginalProjection()+['resolved_by'=>'o.resolved_by','resolved_at'=>'o.resolved_at','refund_actor'=>'f.actor_userid'];
+}
 function achbotServiceOriginalEvidenceJson(array $columns): string {
     $json=[];
     foreach ($columns as $name=>$expression) {
@@ -150,6 +155,23 @@ function achbotServiceOriginalFacts(array $row): ?array {
                 :($q['order_id']<=0 || $q['quantity']!==1 || (int)$row['reserved_count']!==0))) return null;
         return ['quote'=>$quote,'money'=>$money];
     } catch (DomainException|JsonException|RuntimeException $e) {return null;}
+}
+
+/** Validate the terminal shape against the original funding/refund
+ * proof. A partial retained BUY is a resolution, never full success.
+ * Shared by lifecycle conditions and ACK-relative campaign history. */
+function achbotServiceOriginalLifecycleValid(array $row,array $original): bool {
+    $stage=$row['stage'];$resolution=$row['resolution_kind'];$money=$original['money'];
+    if (!in_array($stage,['awaiting_funds','funded','prepared','dispatching','applied','completed','cancelled'],true)) return false;
+    if ($resolution!==null) {
+        require_once __DIR__.'/../Services/ResolutionFacts.php';
+        try {$shape=achbotServiceResolutionShape($row,$original['quote']['request']);}
+        catch (RuntimeException|InvalidArgumentException $e) {return false;}
+        return $money['refunded']===$shape['amount'] &&
+            ($shape['amount']===0||(int)$row['refund_actor']===(int)$row['resolved_by']);
+    }
+    return (int)$row['cancelled_count']===0 && $row['resolved_at']===null &&
+        $row['resolved_by']===null && $money['refunded']===0;
 }
 
 /** NULL instant is a retained legacy full success without a known clock;
