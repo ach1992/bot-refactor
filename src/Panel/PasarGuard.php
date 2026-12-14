@@ -47,6 +47,8 @@ function achbotPgRequest(array $panel,string $method,string $path,?array $payloa
     $validPath=preg_match('#^/api/[a-zA-Z0-9_/?=&.-]+$#D',$path) ||
         preg_match('#^/api/user/by-username/(?:[a-zA-Z0-9_.-]|%40)+$#D',$path);
     if (!achbotPgPanelValid($panel) || !$validPath) return achbotPgFailure('pg_panel_config_invalid');
+    if (!function_exists('curl_init') || !function_exists('curl_exec'))
+        return achbotPgFailure('pg_transport_unavailable');
     $body=null;
     try { if ($payload!==null) $body=json_encode($payload,JSON_THROW_ON_ERROR); }
     catch (Throwable $e) { return achbotPgFailure('pg_request_invalid'); }

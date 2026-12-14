@@ -45,8 +45,7 @@ function achbotBroadcastCleanupPlan(mysqli $db,int $actor,int $mode,string $scop
         $lock=$locked?' FOR UPDATE':'';
         if (achbotProviderRow($db,"SELECT id FROM broadcast_history_cleanup WHERE broadcast_id=? AND state='queued' LIMIT 1".$lock,'i',[$id]) ||
             achbotProviderRow($db,'SELECT id FROM bc_jobs WHERE broadcast_id=? AND state IN (1,2) LIMIT 1'.$lock,'i',[$id]) ||
-            achbotProviderRow($db,"SELECT user_row_id FROM broadcast_recipients WHERE broadcast_id=? AND
-                (delivery_state='sending' OR (?=3 AND delivery_state IN ('pending','deferred'))) LIMIT 1".$lock,'ii',[$id,(int)$job['state']])) {
+            !achbotBroadcastTerminalResultReady($db,$id,(int)$job['state'],$locked)) {
             $blocked++;continue;
         }
         $report=achbotBroadcastOutcomeCounts($db,$id);

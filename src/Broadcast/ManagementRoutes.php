@@ -87,6 +87,9 @@ function achbotBroadcastDispatchDetail(mysqli $db,int $actor,?int $message,int $
     if ($cleanup!==null) $blocks[]=Rich\paragraph(Rich\catalogLiteral(achbotBroadcastCleanupStatusText($cleanup)));
     $rows=[achbotBroadcastCleanupButton(achbotMessage('broadcast.auto.refresh_status'),'broadcastDispatch_'.$id)];
     if (achbotBroadcastDispatchContentAvailable($job)) $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.manage.view_content'),'broadcastViewContent_'.$id);
+    $snapshot=achbotBroadcastDraftSnapshot($job);
+    if (($snapshot['kind']??null)==='campaign_stage') $rows[]=achbotBroadcastCleanupButton(achbotMessage('payment.campaigns.view'),'promoView_campaign_'.$snapshot['campaign_id']);
+    else $rows[]=achbotBroadcastCleanupButton(achbotMessage('payment.promotions.copy_to_draft'),'broadcastCopyDispatch_'.$id.'_'.achbotBroadcastCopyFingerprint($job));
     if (in_array((int)$job['state'],[1,2],true))
         $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.auto.stop_current'),'broadcastAutoStopAsk_'.$id);
     if (achbotAdDispatchWindows($job)!==null)

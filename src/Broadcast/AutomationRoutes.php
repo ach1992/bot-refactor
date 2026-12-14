@@ -60,8 +60,15 @@ function achbotAutomationSummaryBlocks(array $job,array $c,array $snapshot,?int 
     return $blocks;
 }
 function achbotAutomationApprovalBody(array $f): array {
-    return Rich\document([...achbotAutomationSummaryBlocks($f['job'],$f['config'],$f['snapshot'],$f['count']),
-        Rich\paragraph(achbotMessage('broadcast.auto.preview_note'))]);
+    $blocks=achbotAutomationSummaryBlocks($f['job'],$f['config'],$f['snapshot'],$f['count']);
+    if (isset($f['campaign_stages'])) {
+        require_once __DIR__.'/CampaignStageRoutes.php';
+        foreach ([...achbotCampaignStageConditionLabel($f['snapshot']['source']['conditions'],$f['campaign_stages']),
+            ...achbotCampaignStageDependencyReview($f['snapshot']['stage_key'],$f['campaign_stages'],false)] as $line)
+            $blocks[]=Rich\paragraph($line);
+    }
+    $blocks[]=Rich\paragraph(achbotMessage('broadcast.auto.preview_note'));
+    return Rich\document($blocks);
 }
 /** Reply to the exact private content ACK for inspection or approval.
  * Retire only the verified source controls after positive summary ACK. */
@@ -170,11 +177,14 @@ function achbotAutomationRuleView(mysqli $db,int $actor,?int $message,int $id,?i
     elseif (in_array($rule['state'],['paused','review'],true))
         $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.auto.review_resume'),'broadcastAutoReview_'.$id);
     if (in_array($rule['state'],['active','paused','review'],true)) {
-        $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.auto.edit_future'),'broadcastAutoEdit_'.$id.'_'.$rule['revision']);
+        $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.auto.edit_future'),
+            ($rule['campaign_id']===null?'broadcastAutoEdit_':'promoStageEdit_').$id.'_'.$rule['revision']);
         $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.auto.end_rule'),'broadcastAutoA_e_'.$id.'_'.$rule['revision']);
     } elseif (in_array($rule['state'],['ended','finished'],true))
         $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.auto.archive_rule'),'broadcastAutoA_a_'.$id.'_'.$rule['revision']);
     if (achbotBroadcastDispatchContentAvailable($job)) $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.manage.view_content'),'broadcastRuleContent_'.$id.($before>0?'_'.$before:''));
+    if ($rule['campaign_id']===null) $rows[]=achbotBroadcastCleanupButton(achbotMessage('payment.promotions.copy_to_draft'),'broadcastAutoCopy_'.$id.'_'.$rule['revision']);
+    else $rows[]=achbotBroadcastCleanupButton(achbotMessage('payment.campaigns.view'),'promoView_campaign_'.$rule['campaign_id']);
     $q=achbotBroadcastQuery($db,'SELECT id,occurrence_at,state FROM send_list WHERE automation_id=?'.
         ($before>0?' AND id<?':'').' ORDER BY id DESC LIMIT 11',$before>0?[$id,$before]:[$id]);
     $occurrences=$q->fetch_all(MYSQLI_ASSOC);$q->free();$more=count($occurrences)>10;

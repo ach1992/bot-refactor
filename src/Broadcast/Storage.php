@@ -51,8 +51,15 @@ function achbotBroadcastDraftSnapshot(array $job): ?array {
     if ($job['audience_snapshot']===null) return null;
     $s=json_decode($job['audience_snapshot'],true,512,JSON_THROW_ON_ERROR);
     if (!is_array($s) || !is_array($s['definition']??null) ||
-        !in_array($s['kind']??null,['builtin','segment'],true)) throw new RuntimeException('broadcast_snapshot_invalid');
+        !in_array($s['kind']??null,['builtin','segment','campaign_stage'],true)) throw new RuntimeException('broadcast_snapshot_invalid');
     return $s;
+}
+/** Project only reusable authored fields. Historical occurrence settings
+ * belong to that occurrence, not the current automation template. */
+function achbotBroadcastCopyFingerprint(array $job): string {
+    $keys=['id','type','title','text','text_html','chat_id','message_id','file_id','copy_origin','audience_snapshot','target_group',
+        'delivery_purpose','button_definition','automation_id','automation_draft_config','tracking_seconds','attribution_seconds'];
+    return substr(hash('sha256',achbotBroadcastSnapshotJson(array_intersect_key($job,array_flip($keys)))),0,24);
 }
 /** Bind approval to the exact draft, reviewed content, actor and audience.
  * Membership may change before admission; the approved definition may not.
@@ -71,6 +78,7 @@ function achbotBroadcastConfirmToken(array $job,array $snapshot,int $actor): str
     ])),0,24);
 }
 function achbotBroadcastSnapshotGroup(array $snapshot): string {
+    if ($snapshot['kind']==='campaign_stage') throw new DomainException('campaign_stage_owner');
     return $snapshot['kind']==='segment'?'seg_'.(int)$snapshot['id']:(string)$snapshot['group'];
 }
 
@@ -107,12 +115,12 @@ function achbotBroadcastAudienceHasRecipient(mysqli $db,array $snapshot,string $
  * transaction and freezes only positive facts, in bounded SQL batches.
  * No external delivery or persistent intermediate cohort is introduced. */
 function achbotBroadcastFreezeRecipientsLocked(mysqli $db,int $id,array $snapshot,string $purpose,int $now,
-    ?int $rule=null,int $cooldown=0): int {
+    ?int $rule=null,int $cooldown=0,?array &$observations=null): int {
     $query=achbotBroadcastAudienceQuery($purpose,$now,$rule,$cooldown);
     [$from,$where,$params,$types]=achbotAudienceQueryParts($query);
     $plan=achbotAudienceExecutionPlan($snapshot['definition'],$now,false,count($params)+1);
     $insert='INSERT INTO broadcast_recipients(broadcast_id,user_row_id,userid) SELECT ?,u.id,u.userid FROM ';
-    if (isset($plan['compiled'])) {
+    if ($observations===null && isset($plan['compiled'])) {
         [$sql,$values]=$plan['compiled'];
         $q=achbotProviderStatement($db,$insert.$from.' WHERE ('.$where.') AND ('.$sql.')',
             'i'.$types.str_repeat('i',count($values)),array_merge([$id],$params,$values));
@@ -121,9 +129,12 @@ function achbotBroadcastFreezeRecipientsLocked(mysqli $db,int $id,array $snapsho
         return $n;
     }
     $n=0;
-    achbotAudienceVisit($db,$snapshot['definition'],$now,$query,static function(array $page) use($db,$id,$insert,&$n):bool {
+    achbotAudienceVisit($db,$snapshot['definition'],$now,$query,static function(array $page) use($db,$id,$insert,&$n,&$observations):bool {
         $ids=[];
-        foreach ($page as $row) if ($row['matched']===true) $ids[]=$row['id'];
+        foreach ($page as $row) {
+            if ($row['matched']===true) $ids[]=$row['id'];
+            if ($observations!==null) ++$observations[match($row['matched']){true=>'matched',false=>'excluded',null=>'unknown'}];
+        }
         if ($ids) {
             [$where,$values]=achbotAudienceIn('u.id',$ids);
             $q=achbotProviderStatement($db,$insert.'users u WHERE '.$where,
@@ -235,6 +246,16 @@ function achbotBroadcastClaimRecipient(mysqli $db,array $job,int $offset,int $ro
     }
 }
 
+/** Call under the dispatch parent lock for a definitive decision. A
+ * cancelled job may have unsent recipients but not an outstanding send. */
+function achbotBroadcastTerminalResultReady(mysqli $db,int $id,int $state,bool $locked): bool {
+    if (!in_array($state,[3,4],true)) return false;
+    $states=$state===3?['sending','pending','deferred']:['sending'];
+    foreach ($states as $deliveryState)
+        if (achbotProviderRow($db,"SELECT user_row_id FROM broadcast_recipients FORCE INDEX(idx_broadcast_delivery_state)
+            WHERE delivery_state=? AND broadcast_id=? LIMIT 1".($locked?' FOR UPDATE':''),'si',[$deliveryState,$id])) return false;
+    return true;
+}
 /** Cancel a single admitted dispatch without changing its rule or evidence. */
 function achbotBroadcastCancelLocked(mysqli $db,int $actor,int $primary,int $id): bool {
     if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==1 ||
@@ -539,6 +560,7 @@ function achbotBroadcastDependencyBack(mysqli $db,int $actor,string $subject,int
 
 /** An advertising audience snapshot is a reference, not a unique title. */
 function achbotBroadcastAudienceLabel(array $snapshot): string {
+    if ($snapshot['kind']==='campaign_stage') return achbotMessage('payment.campaigns.stage_audience_label',['id'=>(int)$snapshot['campaign_id']]);
     return $snapshot['kind']==='segment'?\AchBot\Presentation\Text\namedReference((int)$snapshot['id'],(string)$snapshot['title']):groupFa($snapshot['group']);
 }
 

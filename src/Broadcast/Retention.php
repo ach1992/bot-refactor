@@ -29,11 +29,7 @@ function achbotAdRetentionJob(mysqli $db,int $id,bool $locked,bool $verify=true)
     try {$windows=achbotAdDispatchWindows($job);}
     catch (DomainException|JsonException $e) {return ['reason'=>'inconsistent_tracking_policy'];}
     if ($windows===null) return ['reason'=>'not_terminal_tracked'];
-    $states=(int)$job['state']===3?['sending','pending','deferred']:['sending'];
-    foreach ($states as $deliveryState)
-        if (achbotProviderRow($db,"SELECT user_row_id FROM broadcast_recipients FORCE INDEX(idx_broadcast_delivery_state)
-            WHERE delivery_state=? AND broadcast_id=? LIMIT 1".$lock,
-            'si',[$deliveryState,$id])) return ['reason'=>'unresolved_dispatch'];
+    if (!achbotBroadcastTerminalResultReady($db,$id,(int)$job['state'],$locked)) return ['reason'=>'unresolved_dispatch'];
 
     // The retained summary is an immutable cohort total, not proof of
     // identity. Reconcile live counts on every turn, including resumes.

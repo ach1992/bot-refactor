@@ -61,14 +61,15 @@ function achbotManualReceiptIssue(mysqli $db,int $payId,int $userId,string $meth
     require_once __DIR__.'/../Plans/Addons.php';
     achbotCheckoutRequireSchema($db);
     if (!achbotCreditMethodHas($method,'manual_quote')) throw new DomainException('manual_method_unavailable');
-    if (!achbotAddonBeginRangeTransaction($db)) throw new RuntimeException('manual_issue_begin');
+    $subject=achbotCheckoutSubjectObservation($db,$userId,$expectedHash,$method,$payId,$network);
     try {
+        if (!achbotAddonBeginRangeTransaction($db)) throw new RuntimeException('manual_issue_begin');
         $pay=achbotCheckoutPayLocked($db,$payId,$userId);
         if (!hash_equals($expectedHash,(string)$pay['hash_id'])) throw new DomainException('discount_quote_changed');
         if ($expectedMode!==null && !achbotCheckoutModeMatchesRequest($pay,$expectedMode))
             throw new DomainException('checkout_draft_unavailable');
         $a=achbotProviderRow($db,'SELECT * FROM payment_attempts WHERE pay_row_id=? FOR UPDATE','i',[$payId]);
-        $operationId=$a===null?achbotCheckoutAdmitDraftLocked($db,$pay,$method):
+        $operationId=$a===null?achbotCheckoutAdmitDraftLocked($db,$pay,$method,$subject,$network):
             achbotCheckoutContinueAttemptLocked($db,$pay,$a,$method);
         $pay=achbotCheckoutPayLocked($db,$payId,$userId);
         $keys=$a===null?(achbotPayUxCurrentDocumentLocked($db,'PAYMENT_KEYS')??[]):[];
@@ -77,6 +78,7 @@ function achbotManualReceiptIssue(mysqli $db,int $payId,int $userId,string $meth
         if (!$db->commit()) throw new RuntimeException('manual_issue_commit');
         return $result;
     } catch (Throwable $e) {$db->rollback();throw $e;}
+    finally {achbotServiceSubjectRelease($db,$subject);}
 }
 
 /** API recovery owns evidence lookup/consumption, not service eligibility.

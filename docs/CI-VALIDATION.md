@@ -145,6 +145,12 @@ The plan records both selected and skipped checks and affected lint files.
   sales-discount and subscription-action fixtures use the same exact-source
   extraction helper. Extract required PHP functions once per fixture; each
   request still runs in an isolated PHP process on the real current route.
+- Promotion commerce includes the actual revision-bound editor routes,
+  grouped/large Rich previews, guided and compact typed tier/cycle parity,
+  cancel/removal and stale callbacks, and native ordinary/proposed quote
+  evaluation against the shared read contract. Tests retain business
+  snapshots for authorization and read-only behavior; presentation-only
+  payload checks do not establish a real customer award or delivery.
 - Existing loopback bootstrap/privacy, per-install webhook authorization and
   direct backup-module denial checks are registered without database setup.
   Current subscription presentation covers the active provider, native

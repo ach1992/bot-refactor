@@ -1325,6 +1325,23 @@ function achbotPaymentEvidenceGetProof(mysqli $db,int $payId): ?array {
             'evidence'=>$payload['expected'],'consumption'=>$payload['proof']];
     } catch (Throwable $e) {return null;}
 }
+/** Pure original settle-proof reader shared by settlement and historical
+ * conditions. A consumed-only or unauthenticated observation proves no
+ * monetary confirmation. The caller owns the row selection and locking. */
+function achbotPaymentEvidenceVerifiedSettlement(array $pay,array $a,array $t): ?array {
+    $p=achbotPaymentEvidenceSnapshot($pay,$a);
+    if (!$p || $p['pay_sha256']!==achbotPaymentEvidencePayFingerprint($pay) ||
+        (int)$t['attempt_id']!==(int)$a['id'] || $t['provider']!==$a['provider'] ||
+        $t['evidence_state']!=='proven' || $t['evidence_proven_at']===null) return null;
+    $decoded=achbotPaymentEvidenceDecodeOperation($pay,$a,$t);
+    $payload=$decoded['payload']??null;
+    if (!$payload || !is_array($payload['proof']??null) ||
+        $payload['profile_sha256']!==$p['profile_sha256'] ||
+        $payload['pay_sha256']!==$p['pay_sha256'] ||
+        $payload['quote_sha256']!==$p['quote_sha256'] ||
+        $payload['mode']!=='settle') return null;
+    return $decoded;
+}
 function achbotPaymentEvidenceValidateProofLocked(mysqli $db,array $pay,array $proof): bool {
     if (!achbotPaymentEvidenceSchemaReady($db) || (int)($pay['id']??0)!==(int)($proof['pay_id']??0))
         return false;
@@ -1334,20 +1351,12 @@ function achbotPaymentEvidenceValidateProofLocked(mysqli $db,array $pay,array $p
         $payId=(int)$pay['id'];$tid=(int)($proof['transaction_id']??0);
         $q=$db->prepare('SELECT * FROM payment_attempts WHERE pay_row_id=? FOR UPDATE');
         $q->bind_param('i',$payId);$q->execute();$a=$q->get_result()->fetch_assoc();$q->close();
-        $p=$a && $pay?achbotPaymentEvidenceSnapshot($pay,$a):null;
+        if (!$a) return false;
         // Previously proven money stays valid even after service invalidation.
-        if (!$p ||
-            $p['pay_sha256']!==achbotPaymentEvidencePayFingerprint($pay)) return false;
         $q=$db->prepare('SELECT * FROM payment_transactions WHERE id=? AND attempt_id=? FOR UPDATE');
         $q->bind_param('ii',$tid,$a['id']);$q->execute();$t=$q->get_result()->fetch_assoc();$q->close();
-        if (!$t || $t['evidence_state']!=='proven' || $t['evidence_proven_at']===null ||
-            ($proof['operation']??null)!==$t['evidence_operation']) return false;
-        $decoded=achbotPaymentEvidenceDecodeOperation($pay,$a,$t);
-        if (!$decoded || ($proof['proof_sha256']??null)!==$decoded['sha256']) return false;
-        $payload=$decoded['payload'];
-        return $payload && is_array($payload['proof']??null) &&
-            $payload['profile_sha256']===$p['profile_sha256'] &&
-            $payload['pay_sha256']===$p['pay_sha256'] && $payload['quote_sha256']===$p['quote_sha256'] &&
-            $payload['mode']==='settle';
+        if (!$t || ($proof['operation']??null)!==$t['evidence_operation']) return false;
+        $decoded=achbotPaymentEvidenceVerifiedSettlement($pay,$a,$t);
+        return $decoded!==null && ($proof['proof_sha256']??null)===$decoded['sha256'];
     } catch (Throwable $e) {return false;}
 }

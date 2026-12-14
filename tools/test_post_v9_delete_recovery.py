@@ -213,6 +213,7 @@ def case_retry(mode: str, actor: int, *, legacy: bool=False):
         provider_url=sql('SELECT panel_url FROM server_config WHERE id=2')
         if legacy: setup_legacy(sql,provider_url,epoch)
         else: setup(sql,provider_url,epoch)
+        sql("UPDATE orders_list SET autoRenew='on',auto_renew_since_us=1700000000000000,auto_renew_start_known=1 WHERE id=41")
         capacity_before=int(sql('SELECT ucount FROM server_info WHERE id=2'))
         callback=('yesDeleteUserConfig41' if actor==9001 else 'yesDeleteConfig41')
         if legacy: provider.user['note']='old-note-from-migration'
@@ -222,7 +223,7 @@ def case_retry(mode: str, actor: int, *, legacy: bool=False):
         assert outcome(first)=='alert',(mode,first)
         expect_retry(first)
         assert sql('SELECT status FROM orders_list WHERE id=41')=='0',mode
-        assert sql('SELECT autoRenew FROM orders_list WHERE id=41')=='off',mode
+        assert sql('SELECT autoRenew,auto_renew_since_us,auto_renew_start_known FROM orders_list WHERE id=41')=='off\tNULL\t0',mode
         assert sql('SELECT provider_state FROM service_effects WHERE id=1')=='mutating',mode
         assert sql('SELECT provider_mutation_key FROM service_effects WHERE id=1')=='delete:1',mode
         snapshot=json.loads(sql('SELECT provider_mutation_snapshot FROM service_effects WHERE id=1'))

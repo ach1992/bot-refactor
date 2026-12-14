@@ -159,7 +159,7 @@ function achbotAdminRequestCapability(string $value): ?string {
     // Global cleanup belongs to Settings; individual-broadcast controls
     // retain the existing operations capability.
     if (str_starts_with($value,'broadcastClean')) {
-        if (preg_match('/^broadcastClean(?:Preview_[12]_(j[1-9][0-9]*)|Go_[12]_(j[1-9][0-9]*)_[a-f0-9]{24})$/D',$value,$scope))
+        if (preg_match('/^broadcastClean(?:Preview_[12]_(j[1-9][0-9]*)(?:_p[0-9]+)?|Go_[12]_(j[1-9][0-9]*)_[a-f0-9]{24})$/D',$value,$scope))
             return achbotAdminBroadcastCleanupCapability($scope[1]?:$scope[2]);
         return 'bot_settings';
     }

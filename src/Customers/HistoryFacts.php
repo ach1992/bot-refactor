@@ -2,15 +2,17 @@
 declare(strict_types=1);
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
 require_once __DIR__.'/ActivityFacts.php';
+require_once __DIR__.'/LifecycleFacts.php';
 
 /** Additional facts reuse the domain journals and the same page evaluator.
  * An observed result is not a new reservation, send, or entitlement. */
 function achbotAudienceRichFactKind(string $kind): bool {
-    return in_array($kind,['activity','subscription_count','promotion_use','broadcast_delivery'],true);
+    return achbotAudienceLifecycleKind($kind)||in_array($kind,['activity','subscription_count','promotion_use','broadcast_delivery'],true);
 }
 function achbotAudienceRichFactDefinition(array $node,int $now): array {
     $kind=$node['kind'];
     if ($kind==='activity') return achbotAudienceActivityDefinition($node,$now);
+    if (achbotAudienceLifecycleKind($kind)) return achbotAudienceLifecycleDefinition($node,$now);
     $base=['kind','operator','value'];$optional=['upper'];
     if ($kind==='subscription_count') {
         achbotAudienceFields($node,[...$base,'status'],[...$optional,'days','scope']);
@@ -38,8 +40,11 @@ function achbotAudienceRichFactDefinition(array $node,int $now): array {
 }
 function achbotAudienceRichFactRead(mysqli $db,array $node,int $now,array $uids,bool $locked): array {
     if (!$uids) return [];
+    if (achbotAudienceCampaignFactKind($node['kind'])) return achbotAudienceCampaignFactRead($db,$node,$now,$uids,$locked);
     return match($node['kind']) {
         'activity'=>achbotAudienceActivityFacts($db,$node,$now,$uids,$locked),
+        'service_lifecycle'=>achbotAudienceServiceLifecycleCounts($db,$node,$now,$uids,$locked),
+        'payment_lifecycle'=>achbotAudiencePaymentLifecycleCounts($db,$node,$now,$uids,$locked),
         'subscription_count'=>achbotAudienceSubscriptionCounts($db,$node,$now,$uids,$locked),
         'promotion_use'=>achbotAudiencePromotionUses($db,$node,$now,$uids,$locked),
         'broadcast_delivery'=>achbotAudienceBroadcastDelivery($db,$node,$now,$uids,$locked)
@@ -184,7 +189,9 @@ function achbotAudienceBroadcastEvidence(mysqli $db,array $ids,array $uids,bool 
     $params=[...$jobParams,...$ownerParams];$types=str_repeat('i',count($params));
     $parts=[];
     foreach ([
-        ['broadcast_recipients','delivery_state','FLOOR(UNIX_TIMESTAMP(resolved_at))','1','user_row_id'],
+        // Native recipient journal writes UTC_TIMESTAMP into DATETIME; do not
+        // reinterpret it in the connection's local time zone.
+        ['broadcast_recipients','delivery_state',"TIMESTAMPDIFF(SECOND,'1970-01-01 00:00:00',resolved_at)",'1','user_row_id'],
         ['broadcast_ad_entries',"'acknowledged'",'ack_at','1','user_row_id'],
         ['bc_messages',"'acknowledged'",'FLOOR(UNIX_TIMESTAMP(sent_at))','message_id>0','id']
     ] as $source=>[$table,$state,$date,$positive,$entry]) {
@@ -209,11 +216,10 @@ function achbotAudienceBroadcastEvidence(mysqli $db,array $ids,array $uids,bool 
 }
 /** ACK is not reading. A retained per-user ACK remains positive, while
  * a compacted original may have an aggregate without its identities. */
-function achbotAudienceBroadcastDelivery(mysqli $db,array $node,int $now,array $uids,bool $locked): array {
+function achbotAudienceBroadcastJobFacts(mysqli $db,array $ids,array $uids,bool $locked): iterable {
     require_once __DIR__.'/../Broadcast/Storage.php';
-    $counts=achbotAudienceEvidenceCounts($uids);
-    $ids=achbotAudienceIds($node['broadcasts']);sort($ids,SORT_NUMERIC);
-    $lock=$locked?' FOR UPDATE':'';$period=$node['period']??null;
+    $ids=achbotAudienceIds($ids);sort($ids,SORT_NUMERIC);
+    $lock=$locked?' FOR UPDATE':'';
     foreach (array_chunk($ids,$locked?1:32) as $chunk) {
         [$where,$params]=achbotAudienceIn('id',$chunk);
         $q=achbotProviderStatement($db,'SELECT id,state,audience_frozen_at,history_summary FROM send_list
@@ -226,10 +232,7 @@ function achbotAudienceBroadcastDelivery(mysqli $db,array $node,int $now,array $
                 if ($job['history_summary']!==null) $summarized[]=$id;
             }
         } finally {$q->close();}
-        if (count($jobs)!==count($chunk)) {
-            foreach ($counts as &$a) $a['unknown']=true;
-            unset($a);
-        }
+        foreach ($chunk as $id) if (!isset($jobs[$id])) yield $id=>['facts'=>[],'complete'=>false];
         if (!$jobs) continue;
         $live=[];
         if ($summarized) {
@@ -252,7 +255,7 @@ function achbotAudienceBroadcastDelivery(mysqli $db,array $node,int $now,array $
         foreach (achbotAudienceBroadcastEvidence($db,array_keys($jobs),$uids,$locked) as [$bid,$uid,$source,$state,$ts]) {
             if ($current!==$bid) {
                 if ($current!==null) {
-                    achbotAudienceBroadcastObserveJob($counts,$facts,$complete[$current],$period,$now);
+                    yield $current=>['facts'=>$facts,'complete'=>$complete[$current]];
                     unset($complete[$current]);
                 }
                 $current=$bid;$facts=[];
@@ -260,10 +263,54 @@ function achbotAudienceBroadcastDelivery(mysqli $db,array $node,int $now,array $
             achbotAudienceBroadcastEvidenceRow($facts,$uid,$source,$state,$ts);
         }
         if ($current!==null) {
-            achbotAudienceBroadcastObserveJob($counts,$facts,$complete[$current],$period,$now);
+            yield $current=>['facts'=>$facts,'complete'=>$complete[$current]];
             unset($complete[$current]);
         }
-        foreach ($complete as $known) achbotAudienceBroadcastObserveJob($counts,[],$known,$period,$now);
+        foreach ($complete as $id=>$known) yield $id=>['facts'=>[],'complete'=>$known];
     }
+}
+function achbotAudienceBroadcastDelivery(mysqli $db,array $node,int $now,array $uids,bool $locked): array {
+    $counts=achbotAudienceEvidenceCounts($uids);
+    foreach (achbotAudienceBroadcastJobFacts($db,$node['broadcasts'],$uids,$locked) as $job)
+        achbotAudienceBroadcastObserveJob($counts,$job['facts'],$job['complete'],$node['period']??null,$now);
     return achbotAudienceEvidenceResults($counts,$node);
+}
+
+/** Internal, resolved campaign leaves use the same page executor. They are
+ * not arbitrary standalone customer-group authoring primitives. */
+function achbotAudienceCampaignFactKind(string $kind): bool {
+    return in_array($kind,['campaign_no_success_after_ack','campaign_customer_capacity'],true);
+}
+function achbotAudienceCampaignFactDefinition(array $node,int $now): array {
+    if ($node['kind']==='campaign_customer_capacity') {
+        achbotAudienceFields($node,['kind','campaign']);achbotAudienceInt($node['campaign'],1);
+    } else {
+        achbotAudienceFields($node,['kind','broadcast','metrics']);
+        achbotAudienceInt($node['broadcast'],1);
+        achbotServiceCompletionMetrics($node['metrics']);
+    }
+    return $node;
+}
+function achbotAudienceCampaignFactRead(mysqli $db,array $node,int $now,array $uids,bool $locked): array {
+    if (!$uids) return [];
+    if ($node['kind']==='campaign_customer_capacity') {
+        require_once __DIR__.'/../Finance/PromotionRules.php';
+        $rule=achbotProviderRow($db,"SELECT * FROM discounts WHERE id=? AND rule_mode='campaign'".($locked?' FOR UPDATE':''),'i',[$node['campaign']]);
+        $terms=$rule?achbotPromotionTerms($rule,$now):null;
+        if ($terms===null) return array_fill_keys($uids,null);
+        if (!achbotPromotionRuleActive($rule,$terms,$now)) return array_fill_keys($uids,false);
+        try {
+            $held=(int)$rule['expire_count']===-1?0:achbotDiscountHeldLocked($db,(int)$rule['id'],$locked);
+            return array_map(static fn($reason)=>$reason===null,achbotDiscountCapacityPage($db,$rule,$uids,$held,$locked));
+        } catch (RuntimeException $e) {
+            if ($e->getMessage()!=='discount_history_invalid') throw $e;
+            return array_fill_keys($uids,null);
+        }
+    }
+    $anchors=[];
+    foreach (achbotAudienceBroadcastJobFacts($db,[$node['broadcast']],$uids,$locked) as $job)
+        foreach ($job['facts'] as $uid=>$fact)
+            if ($fact['state']==='acknowledged' && $fact['ts']!==null && $fact['ts']>0 && $fact['ts']<=$now)
+                $anchors[$uid]=$fact['ts'];
+    return achbotServiceNoCompletionAfter($db,$node['metrics'],$uids,$anchors,$now,$locked);
 }

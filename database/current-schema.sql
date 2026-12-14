@@ -129,7 +129,7 @@ CREATE TABLE `promotion_admin_drafts` (
   `updated_at` datetime(6) NOT NULL DEFAULT current_timestamp(6),
   PRIMARY KEY (`draft_key`),
   KEY `idx_promotion_drafts_actor` (`actor_row_id`,`state`,`updated_at`,`draft_key`),
-  CONSTRAINT `ck_promotion_drafts_identity` CHECK (`actor`>0 AND `actor_row_id`>0 AND `mode` IN ('campaign','coupon','segment','gift','topup','broadcast') AND (`subject_id` IS NULL OR `subject_id`>0)),
+  CONSTRAINT `ck_promotion_drafts_identity` CHECK (`actor`>0 AND `actor_row_id`>0 AND `mode` IN ('campaign','coupon','segment','gift','topup','reward','broadcast') AND (`subject_id` IS NULL OR `subject_id`>0)),
   CONSTRAINT `ck_promotion_drafts_state` CHECK ((`state`='open' AND `payload` IS NOT NULL AND json_valid(`payload`) AND `result_id` IS NULL AND `completion_token` IS NULL AND `completion_action` IS NULL) OR (`state`='discarded' AND `payload` IS NULL AND `result_id` IS NULL AND `completion_token` IS NULL AND `completion_action` IS NULL) OR (`state`='applied' AND `payload` IS NULL AND `result_id` IS NOT NULL AND `result_id`>0 AND `completion_token` IS NOT NULL AND `completion_action` IS NOT NULL AND `completion_action` IN ('apply','activate')))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 CREATE TABLE `discounts` (
@@ -161,7 +161,7 @@ CREATE TABLE `discounts` (
   PRIMARY KEY (`id`),
   KEY `idx_discount_code` (`hash_id`),
   KEY `idx_discount_mode_active` (`rule_mode`,`is_active`,`archived_at`,`id`),
-  CONSTRAINT `ck_discount_mode` CHECK (`rule_mode` IN ('coupon','campaign','gift','topup')),
+  CONSTRAINT `ck_discount_mode` CHECK (`rule_mode` IN ('coupon','campaign','gift','topup','reward')),
   CONSTRAINT `ck_discount_rule_config` CHECK (`rule_config` IS NULL OR json_valid(`rule_config`)),
   CONSTRAINT `ck_discount_schedule` CHECK (`ends_at` IS NULL OR `ends_at`>`starts_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -248,6 +248,8 @@ CREATE TABLE `orders_list` (
   `provider_effect_id` bigint(20) unsigned DEFAULT NULL,
   `provider_remote_user_id` bigint(20) unsigned DEFAULT NULL,
   `provider_remote_created_at` varchar(40) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL,
+  `auto_renew_since_us` bigint(20) unsigned DEFAULT NULL,
+  `auto_renew_start_known` tinyint(1) NOT NULL DEFAULT 0,
   PRIMARY KEY (`id`),
   KEY `idx_remark_userid` (`remark`,`userid`),
   KEY `idx_orders_status_notif` (`status`,`notif`),
@@ -293,6 +295,8 @@ CREATE TABLE `payment_attempts` (
   `invoice_expires_at` bigint(20) unsigned DEFAULT NULL,
   `receipt_grace_seconds` bigint(20) unsigned DEFAULT NULL,
   `receipt_started_at` bigint(20) unsigned DEFAULT NULL,
+  `issued_at_us` bigint(20) unsigned DEFAULT NULL,
+  `local_verified_at_us` bigint(20) unsigned DEFAULT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_payment_attempt_pay_row` (`pay_row_id`),
   UNIQUE KEY `uq_payment_attempt_provider` (`id`,`provider`),
@@ -533,6 +537,10 @@ CREATE TABLE `pays` (
   `checkout_draft_context` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL CHECK (json_valid(`checkout_draft_context`)),
   `checkout_operation_id` bigint(20) unsigned DEFAULT NULL,
   `draft_expires_at` bigint(20) unsigned DEFAULT NULL,
+  `local_transition_known` tinyint(1) NOT NULL DEFAULT 1,
+  `local_expired_at_us` bigint(20) unsigned DEFAULT NULL,
+  `local_declined_at_us` bigint(20) unsigned DEFAULT NULL,
+  `local_declined_by` bigint(20) DEFAULT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `hash_id` (`hash_id`),
   UNIQUE KEY `uq_checkout_operation` (`checkout_operation_id`),
@@ -718,7 +726,13 @@ CREATE TABLE `broadcast_automations` (
   `reason` varchar(64) DEFAULT NULL,
   `skipped_occurrences` bigint(20) unsigned NOT NULL DEFAULT 0,
   `updated_at` datetime(6) NOT NULL DEFAULT current_timestamp(6),
+  `campaign_id` int(11) DEFAULT NULL,
+  `campaign_stage_key` char(32) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+  `campaign_stage_position` int(10) unsigned DEFAULT NULL,
   PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_broadcast_campaign_stage` (`campaign_id`,`campaign_stage_key`),
+  CONSTRAINT `fk_broadcast_campaign_stage` FOREIGN KEY (`campaign_id`) REFERENCES `discounts` (`id`),
+  CONSTRAINT `ck_broadcast_campaign_stage` CHECK ((`campaign_id` IS NULL AND `campaign_stage_key` IS NULL AND `campaign_stage_position` IS NULL) OR (`campaign_id` IS NOT NULL AND `campaign_id`>0 AND `campaign_stage_key` IS NOT NULL AND `campaign_stage_key` REGEXP '^[a-f0-9]{32}$' AND `campaign_stage_position` IS NOT NULL AND `mode`='schedule' AND `period_seconds`=0 AND `cooldown_seconds`=0)),
   UNIQUE KEY `uq_broadcast_automation_template` (`template_job_id`),
   KEY `idx_broadcast_automation_due` (`state`,`next_due`,`id`),
   CONSTRAINT `fk_broadcast_automation_template` FOREIGN KEY (`template_job_id`) REFERENCES `send_list` (`id`),
@@ -954,6 +968,7 @@ CREATE TABLE `service_operations` (
   `resolved_at` datetime(6) DEFAULT NULL,
   `refund_entry_id` bigint(20) unsigned DEFAULT NULL,
   `cancelled_count` int(10) unsigned NOT NULL DEFAULT 0,
+  `successful_at_us` bigint(20) unsigned DEFAULT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_service_command` (`command_kind`,`command_ref`),
   UNIQUE KEY `uq_service_debit` (`debit_entry_id`),
@@ -970,7 +985,8 @@ CREATE TABLE `service_operations` (
   CONSTRAINT `ck_service_stage` CHECK (`stage` in ('awaiting_funds','funded','prepared','dispatching','applied','completed','cancelled')),
   CONSTRAINT `ck_service_unfunded` CHECK (`stage` <> 'awaiting_funds' or `debit_entry_id` is null and `reserved_count` = 0),
   CONSTRAINT `ck_service_funded` CHECK (`stage` not in ('funded','prepared','dispatching','applied','completed') or `price_toman` = 0 and `debit_entry_id` is null or `price_toman` > 0 and `debit_entry_id` is not null),
-  CONSTRAINT `ck_service_resolution` CHECK (`resolution_kind` is null and `resolved_by` is null and `resolved_at` is null and `refund_entry_id` is null and `cancelled_count` = 0 or `resolution_kind` in ('closed','refunded') and `resolved_by` > 0 and `resolved_at` is not null and `stage` in ('completed','cancelled') and `next_attempt_at` is null and (`resolution_kind` = 'refunded' or `refund_entry_id` is null and `cancelled_count` = 0) and (`kind` <> 'BUY' or `resolution_kind` = 'refunded'))
+  CONSTRAINT `ck_service_resolution` CHECK (`resolution_kind` is null and `resolved_by` is null and `resolved_at` is null and `refund_entry_id` is null and `cancelled_count` = 0 or `resolution_kind` in ('closed','refunded') and `resolved_by` > 0 and `resolved_at` is not null and `stage` in ('completed','cancelled') and `next_attempt_at` is null and (`resolution_kind` = 'refunded' or `refund_entry_id` is null and `cancelled_count` = 0) and (`kind` <> 'BUY' or `resolution_kind` = 'refunded')),
+  CONSTRAINT `ck_service_success_at` CHECK (`successful_at_us` is null or `successful_at_us` > 0 and `stage` = 'completed' and `resolution_kind` is null and `refund_entry_id` is null and `cancelled_count` = 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
@@ -991,20 +1007,28 @@ CREATE TABLE `discount_redemptions` (
   `wallet_owner_row_id` int(11) DEFAULT NULL,
   `wallet_facts` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL,
   `wallet_entry_id` bigint(20) unsigned DEFAULT NULL,
+  `award_key` varchar(64) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+  `award_state` enum('reserved','earned','released') CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+  `award_active_key` varchar(64) CHARACTER SET ascii COLLATE ascii_bin GENERATED ALWAYS AS (if(`award_state` in ('reserved','earned'),`award_key`,NULL)) STORED,
+  `service_reward_toman` bigint(20) unsigned DEFAULT NULL,
+  `recovery_order_at` datetime(6) NOT NULL DEFAULT current_timestamp(6),
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_discount_service` (`discount_id`,`service_operation_id`),
   UNIQUE KEY `uq_discount_wallet_pay` (`wallet_pay_id`),
   UNIQUE KEY `uq_discount_gift_message` (`wallet_owner_row_id`,`gift_message_id`),
   UNIQUE KEY `uq_discount_wallet_entry` (`wallet_entry_id`),
+  UNIQUE KEY `uq_discount_award_active` (`award_active_key`),
   KEY `idx_discount_operation` (`service_operation_id`,`discount_id`),
   KEY `idx_discount_quota` (`discount_id`,`state`,`userid`),
   KEY `idx_discount_user_quota` (`discount_id`,`userid`,`state`),
+  KEY `idx_discount_recovery` (`state`,`recovery_order_at`,`id`),
   CONSTRAINT `fk_discount_redemption_rule` FOREIGN KEY (`discount_id`) REFERENCES `discounts` (`id`),
   CONSTRAINT `fk_discount_redemption_service` FOREIGN KEY (`service_operation_id`) REFERENCES `service_operations` (`id`),
   CONSTRAINT `ck_discount_redemption_state` CHECK ( (`state`='held' AND `consumed_at` IS NULL AND `released_at` IS NULL AND `restored_at` IS NULL AND `terminal_reason` IS NULL) OR (`state`='consumed' AND `consumed_at` IS NOT NULL AND `released_at` IS NULL AND `restored_at` IS NULL AND `terminal_reason` IS NULL) OR (`state`='released' AND `consumed_at` IS NULL AND `released_at` IS NOT NULL AND `restored_at` IS NULL AND `terminal_reason` IS NOT NULL) OR (`state`='restored' AND `consumed_at` IS NOT NULL AND `released_at` IS NULL AND `restored_at` IS NOT NULL AND `terminal_reason` IS NOT NULL)),
   CONSTRAINT `fk_discount_redemption_wallet_pay` FOREIGN KEY (`wallet_pay_id`) REFERENCES `pays` (`id`),
   CONSTRAINT `fk_discount_redemption_wallet_entry` FOREIGN KEY (`wallet_entry_id`) REFERENCES `wallet_entries` (`id`),
-  CONSTRAINT `ck_discount_redemption_source` CHECK ((`service_operation_id` IS NOT NULL AND `wallet_pay_id` IS NULL AND `gift_message_id` IS NULL AND `wallet_owner_row_id` IS NULL AND `wallet_facts` IS NULL AND `wallet_entry_id` IS NULL) OR (`service_operation_id` IS NULL AND ((`wallet_pay_id` IS NULL) <> (`gift_message_id` IS NULL)) AND `wallet_owner_row_id` IS NOT NULL AND `wallet_owner_row_id`>0 AND `wallet_facts` IS NOT NULL AND json_valid(`wallet_facts`) AND ((`state`='consumed' AND `wallet_entry_id` IS NOT NULL) OR (`state` IN ('held','released') AND `wallet_entry_id` IS NULL))))
+  CONSTRAINT `ck_discount_award` CHECK ((award_key IS NULL AND award_state IS NULL) OR (award_key IS NOT NULL AND award_key REGEXP '^[a-f0-9]{64}$' AND award_state IS NOT NULL AND ((award_state IN ('reserved','earned') AND state IN ('held','consumed')) OR (award_state='released' AND state IN ('released','restored','consumed'))))),
+  CONSTRAINT `ck_discount_redemption_source` CHECK ((service_operation_id IS NOT NULL AND wallet_pay_id IS NULL AND gift_message_id IS NULL AND wallet_owner_row_id IS NULL AND wallet_facts IS NULL AND ((service_reward_toman IS NULL AND wallet_entry_id IS NULL) OR (service_reward_toman IS NOT NULL AND service_reward_toman>0 AND service_reward_toman<=4294967295 AND ((state='consumed' AND wallet_entry_id IS NOT NULL) OR (state IN ('held','released') AND wallet_entry_id IS NULL))))) OR (service_operation_id IS NULL AND service_reward_toman IS NULL AND ((wallet_pay_id IS NULL) <> (gift_message_id IS NULL)) AND wallet_owner_row_id IS NOT NULL AND wallet_owner_row_id>0 AND wallet_facts IS NOT NULL AND json_valid(wallet_facts) AND ((state='consumed' AND wallet_entry_id IS NOT NULL) OR (state IN ('held','released') AND wallet_entry_id IS NULL))))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE `discount_allowance_adjustments` (
@@ -1048,7 +1072,8 @@ CREATE TABLE `setting` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `type` varchar(500) NOT NULL,
   `value` text NOT NULL,
-  PRIMARY KEY (`id`)
+  PRIMARY KEY (`id`),
+  KEY `idx_setting_type` (`type`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;

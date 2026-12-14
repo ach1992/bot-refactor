@@ -27,6 +27,7 @@ SERVICE_FAMILY = "wallet_first_service_execution"
 SERVICE_VARIANTS = {
     "service_execution_core_strict": ("core", "strict"),
     "service_execution_core_off": ("core", "off"),
+    "service_execution_subject_evidence": ("subject-evidence", "both"),
     "service_execution_commerce": ("commerce", "both"),
     "service_execution_matrix": ("matrix", "both"),
     "service_execution_matrix_buy_variants": ("matrix-buy-variants", "both"),
@@ -221,7 +222,7 @@ GROUPS = (
      "customer_route_content customer_route_catalogue_admin customer_route_shared_commerce"),
     ("src/Plans/Addons.php src/Plans/Units.php src/Panel/ProviderAdmin.php src/Plans/Intervals.php",
      "customer_route_catalogue_admin customer_route_shared_commerce"),
-    ("src/Finance/Routes/DiscountAdministration.php src/Finance/Discounts.php src/Finance/PromotionRules.php src/Finance/PromotionBenefits.php src/Finance/PromotionReports.php src/Finance/Routes/PromotionAdministration.php src/Customers/Audience.php src/Customers/Segments.php src/Purchase/* src/Finance/CheckoutRoutes.php src/Finance/Routes/Checkout.php src/Plans/Addons.php src/Panel/ProviderRuntime.php src/Panel/ProviderStorage.php src/Services/Funding.php src/Services/Ownership.php",
+    ("src/Finance/Routes/DiscountAdministration.php src/Finance/Discounts.php src/Finance/PromotionRules.php src/Finance/CommercialConditions.php src/Finance/PromotionBenefits.php src/Finance/PromotionReports.php src/Finance/Routes/PromotionAdministration.php src/Customers/Audience.php src/Customers/Segments.php src/Purchase/* src/Finance/CheckoutRoutes.php src/Finance/Routes/Checkout.php src/Plans/Addons.php src/Panel/ProviderRuntime.php src/Panel/ProviderStorage.php src/Services/Funding.php src/Services/Ownership.php",
      "customer_route_shared_commerce"),
     ("src/Backup/*",
      "current_automatic_backup"),
@@ -241,7 +242,7 @@ GROUPS = (
      "current_context_parity main_menu_wire_parity telegram_presentation telegram_html_composed_notices current_customer_routes current_subscription_actions onboarding management_menu_context agency_current subscription_status_copy current_support"),
     ("src/Agent/* src/Purchase/AgentPricing.php src/Finance/AgentDiscounts.php",
      "agency_current current_customer_routes current_promotion_commerce wallet_first_service_execution gateway_rules current_sales_discount current_referral_settings main_menu_wire_parity nonpaid_trial_bulk"),
-    ("src/Customers/Audience.php src/Customers/Segments.php",
+    ("src/Customers/Audience.php src/Customers/Segments.php src/Customers/ActivityFacts.php src/Finance/AudienceConditionEditor.php",
      "current_audience_promotions current_promotion_commerce current_customer_routes current_wallet_promotions gateway_rules broadcast_delivery broadcast_automation current_sales_discount wallet_first_service_execution"),
     ("src/Customers/Marketing* src/Broadcast/PreferenceRoutes.php",
      "current_promotion_commerce current_audience_promotions broadcast_delivery broadcast_automation broadcast_composer onboarding"),
@@ -293,18 +294,20 @@ GROUPS = (
      "current_customer_routes current_promotion_commerce manual_checkout_conversation"),
     ("src/Finance/ApiPayments.php",
      "manual_checkout_conversation"),
-    ("src/Finance/PromotionAdministration.php src/Finance/PromotionDrafts.php src/Finance/PromotionEditor.php src/Finance/PromotionGuidedEditor.php src/Finance/Routes/PromotionAdministration.php",
+    ("src/Finance/PromotionAdministration.php src/Finance/PromotionDrafts.php src/Finance/PromotionEditor.php src/Finance/PromotionGuidedEditor.php src/Finance/PromotionPresentation.php src/Finance/PromotionPatternEditor.php src/Finance/Routes/PromotionAdministration.php src/Finance/Routes/PromotionEvaluation.php src/Finance/Routes/CommercialPromotions.php src/Finance/CommercialQuote.php",
      "current_promotion_commerce current_audience_promotions current_wallet_promotions"),
     # The exact typed audience projection is also used by the phone-policy
     # administrator route. A narrow future projection edit must cover it.
     ("src/Finance/PromotionGuidedEditor.php","current_customer_routes gateway_admin"),
-    ("src/Finance/PromotionRules.php src/Finance/PromotionBenefits.php src/Finance/Discount* src/Finance/Routes/Discount*",
+    ("src/Finance/PromotionRules.php src/Finance/CommercialConditions.php src/Finance/PromotionBenefits.php src/Finance/Discount* src/Finance/Routes/Discount*",
      "current_sales_discount current_promotion_commerce current_customer_routes current_audience_promotions current_wallet_promotions wallet_first_service_execution wallet_first_funding wallet_first_manual wallet_first_hosted"),
+    ("src/Finance/ServiceRewards.php src/Finance/ServicePaymentOffers.php src/Finance/BenefitPatterns.php",
+     "current_promotion_commerce current_sales_discount current_audience_promotions current_wallet_promotions wallet_first_service_execution wallet_first_funding wallet_first_manual wallet_first_hosted operational_report_outbox telegram_html_wallet_reports"),
     ("src/Finance/WalletPromotions.php src/Finance/Routes/WalletGift.php src/Finance/Routes/WalletRecharge.php src/Finance/WalletStart.php",
      "current_wallet_promotions wallet_first_credit wallet_first_funding wallet_first_manual wallet_first_hosted current_customer_routes gateway_rules manual_checkout_conversation current_promotion_commerce admin_wallet"),
     ("src/Finance/WalletAdjustments.php src/Finance/WalletReports.php src/Finance/Routes/AdminWallet.php src/Finance/WalletTransferFlow.php src/Finance/Routes/WalletTransfer.php",
      "wallet_first_ledger wallet_first_credit admin_wallet wallet_transfer current_wallet_promotions operational_report_outbox wallet_first_service_execution telegram_html_wallet_reports"),
-    ("src/Finance/PaymentCredit.php src/Finance/FundingCheckout.php src/Finance/ServiceEffects.php src/Finance/PaymentEvidence.php",
+    ("src/Finance/PaymentCredit.php src/Finance/PaymentMethodFacts.php src/Finance/FundingCheckout.php src/Finance/ServiceEffects.php src/Finance/PaymentEvidence.php",
      "wallet_first_credit wallet_first_funding wallet_first_manual wallet_first_hosted wallet_first_service_execution current_wallet_promotions current_customer_routes current_promotion_commerce manual_checkout_conversation evidence_http_privacy payment_ux indexed_payment_locks"),
     ("src/Finance/Manual* src/Finance/Receipt* src/Finance/AttentionMessages.php src/Finance/PaymentMessages.php src/Finance/Routes/Manual* src/Finance/Routes/PaymentActions.php src/Finance/Routes/PrePayment.php",
      "wallet_first_manual manual_checkout_conversation payment_ux wallet_first_funding wallet_first_hosted wallet_first_service_execution current_customer_routes current_promotion_commerce indexed_payment_locks api_staff_permissions wallet_callback_dispatch payment_reference operational_report_outbox telegram_html_composed_notices"),
@@ -373,7 +376,11 @@ OTHER_DB = {"wallet_transfer", "current_native_provenance", "updater_database"}
 # Declarative scheduling weights do not change test selection or proof
 # semantics. Only the planner test consumes a timing-data-only change.
 TIMING_DATA = "tools/ci_timings.json"
-HISTORY_SUITES = {"wallet_first_fresh_schema", "message_storage_migration", "order_receipt_storage", "payment_storage_migration", "broadcast_composer"}
+# Include transitive historical-schema fixtures: broadcast automation
+# imports campaign stage migration, and renewal consent imports the
+# released original schema and its matching seed.
+HISTORY_SUITES = {"wallet_first_fresh_schema", "message_storage_migration", "order_receipt_storage",
+                  "payment_storage_migration", "broadcast_composer", "broadcast_automation", "renewal_consent"}
 
 # Existing opt-in tools are not production or registered regression inputs.
 # A real transitive suite dependency always takes precedence over this fallback.

@@ -7,6 +7,7 @@ require_once __DIR__.'/ReceiptReports.php';
 require_once __DIR__.'/../Presentation/MainMenu.php';
 require_once __DIR__.'/../Purchase/BulkReport.php';
 require_once __DIR__.'/../Services/EditFinalization.php';
+require_once __DIR__.'/../Services/ResolutionFacts.php';
 require_once __DIR__.'/../../messages/loader.php';
 
 /** One original automatic renewal quote and debit supply both audiences.
@@ -295,23 +296,9 @@ function achbotServiceStageCompletionReportsLocked(mysqli $db,array $op,array $q
  * original debit and compensating credit are independently verifiable. */
 function achbotServiceResolutionEvidenceLocked(mysqli $db,array $op,array $quote): array {
     $id=(int)$op['id'];$q=$quote['request'];$uid=(int)$op['userid'];
-    $kind=$op['resolution_kind'];$count=(int)$op['cancelled_count'];
-    $retained=$op['kind']==='BUY'?$q['quantity']-$count:0;
-    if (!in_array($kind,['closed','refunded'],true) || (int)$op['resolved_by']<=0 ||
-        !$op['resolved_at'] || !in_array($op['stage'],['completed','cancelled'],true) ||
-        ($kind==='closed' && ($count!==0 || $op['kind']==='BUY')) ||
-        ($kind==='refunded' && ($count<1 || $count>$q['quantity'])) ||
-        ($op['stage']==='completed')!==($op['kind']==='BUY' && $retained>0))
-        throw new RuntimeException('service_resolution_evidence_invalid');
-    $owner=achbotWalletLockOwnerLocked($db,$uid);
-    achbotServiceVerifyFundingLocked($db,$op,$owner);
-    $amount=$kind==='closed'?0:($op['kind']==='BUY'?
-        $q['price']-intdiv($q['price'],$q['quantity'])*$retained-min($retained,$q['price']%$q['quantity']):$q['price']);
-    if ($amount>0) {
-        $entry=achbotWalletFindEntryLocked($db,$owner['id'],$uid,'service_refund',(string)$id,0,$amount);
-        if (!$entry || $entry['id']!==(int)$op['refund_entry_id'] || $entry['actor']!==(int)$op['resolved_by'])
-            throw new RuntimeException('service_resolution_refund_evidence');
-    } elseif ($op['refund_entry_id']!==null) throw new RuntimeException('service_resolution_unexpected_credit');
+    $kind=$op['resolution_kind'];
+    ['amount'=>$amount,'retained'=>$retained,'cancelled'=>$count]=achbotServiceResolutionShape($op,$q);
+    achbotServiceResolutionMoneyLocked($db,$op,$quote);
     $funding=achbotServiceReportFundingLocked($db,$op,$quote);
     $states=achbotDiscountVerifyStateLocked($db,$op,$quote,
         $kind==='refunded' && $retained===0 && $amount===$q['price']?['consumed','restored']:'consumed');
@@ -378,6 +365,13 @@ function achbotServiceReportValidateLocked(mysqli $db,array $op,array $quote,arr
         if ($op['kind']!=='BUY' || !in_array($r['role'],['service_admin','report_actor','service_channel'],true) ||
             $r['kind']!=='send' || $r['message_id']!==null) return null;
         $stage=$match[1];
+    }
+    if ($stage==='service_reward_pending') {
+        if ($r['role']!=='service_customer'||$r['kind']!=='send'||$r['message_id']!==null||
+            (string)$r['recipient']!==(string)$op['userid']) return null;
+        require_once __DIR__.'/ServiceRewards.php';
+        $source=achbotServiceRewardPendingSourceLocked($db,$op,$quote);
+        return $source===null?null:achbotFollowupDecodePacket($db,null,$r,$source['fingerprint']);
     }
     if ($stage==='service_resolution') {
         if ($r['kind']!=='send' || $r['message_id']!==null) return null;

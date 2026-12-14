@@ -425,7 +425,7 @@ class ImpactTests(unittest.TestCase):
                          set(ci_impact.CUSTOMER_VARIANTS))
         self.assertEqual(set(self.plan(("M","tools/customer_route_driver.py"))["selected"]),
                          set(ci_impact.CUSTOMER_VARIANTS) | {"current_promotion_commerce",
-                          "current_wallet_promotions","manual_checkout_conversation","payment_ux","current_channel_exemption","gateway_admin","gateway_rules","payment_policy","broadcast_composer","broadcast_delivery"})
+                          "current_wallet_promotions","manual_checkout_conversation","payment_ux","current_channel_exemption","gateway_admin","gateway_rules","payment_policy","broadcast_composer","broadcast_delivery","broadcast_automation"})
         self.assertIn("current_customer_routes", self.plan(("M","src/Telegram/UserProfile.php"))["selected"])
         self.assertEqual(self.plan(("M","tools/web_login_fixture.js"))["selected"],["current_web_copy_parity"])
 
@@ -598,6 +598,14 @@ class ImpactTests(unittest.TestCase):
         plan = self.plan(("M",ci_impact.TIMING_DATA))
         self.assertEqual(plan["selected"], ["ci_impact"])
         self.assertFalse(plan["requires_mariadb"] or plan["package"])
+        # These two suites read the released schema and seed through
+        # direct/transitive fixtures. A shallow shard cannot run them.
+        for path, suite in (("tools/test_campaign_stages.py", "broadcast_automation"),
+                            ("tools/test_renewal_consent.py", "renewal_consent")):
+            affected = self.plan(("M", path))
+            owners = [shard for shard in affected["shards"] if suite in shard["selected"]]
+            self.assertEqual(len(owners), 1, (path, suite))
+            self.assertTrue(owners[0]["requires_history"], (path, suite))
         full = self.plan(full=True)
         self.assertGreaterEqual(sum(s["requires_history"] for s in full["shards"]), 1)
         for shard in full["shards"]:

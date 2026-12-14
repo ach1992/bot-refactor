@@ -78,7 +78,10 @@ case 'snapshot_all':
     $pin=achbotCurrentReceiptPin($original)?achbotCreditInvoiceFingerprint($pay,$original):null;
     if ($pin!==null && $pin!==$original['wallet_invoice_sha256'])
         throw new RuntimeException('fixture_invoice_fingerprint');
-    unset($row['wallet_merchant_profile'],$row['order_hash'],$row['local_amount_toman']);
+    // Compare the predecessor's surviving fields; the adjacent migration
+    // separately verifies every newly introduced clock and its backup.
+    unset($row['wallet_merchant_profile'],$row['order_hash'],$row['local_amount_toman'],
+        $row['issued_at_us'],$row['local_verified_at_us']);
     $result['attempts'][]=hash('sha256',json_encode([$row,$profile,$pin],JSON_THROW_ON_ERROR));
  }
  foreach ($db->query('SELECT * FROM payment_transactions ORDER BY id')->fetch_all(MYSQLI_ASSOC) as $row) {
@@ -102,8 +105,13 @@ case 'snapshot_all':
     unset($row['evidence_payload']);
     $result['transactions'][]=hash('sha256',json_encode([$row,$decoded,$proof],JSON_THROW_ON_ERROR));
  }
- foreach (['pays','wallet_entries'] as $table)
-    $result[$table]=hash('sha256',json_encode($db->query('SELECT * FROM '.$table.' ORDER BY id')->fetch_all(MYSQLI_ASSOC),JSON_THROW_ON_ERROR));
+ foreach (['pays','wallet_entries'] as $table) {
+    $rows=$db->query('SELECT * FROM '.$table.' ORDER BY id')->fetch_all(MYSQLI_ASSOC);
+    if ($table==='pays') foreach ($rows as &$row)
+        unset($row['local_transition_known'],$row['local_expired_at_us'],$row['local_declined_at_us'],$row['local_declined_by']);
+    unset($row);
+    $result[$table]=hash('sha256',json_encode($rows,JSON_THROW_ON_ERROR));
+ }
  break;
 case 'unknown_original':
  $t=$db->query('SELECT * FROM payment_transactions WHERE attempt_id='.(int)$a['id'])->fetch_assoc();
@@ -271,6 +279,9 @@ def main():
                 assert int(sql('SELECT COUNT(*) FROM wallet_entries',db))==journal_before+len(settle_ids)
                 assert int(sql('SELECT wallet FROM users WHERE userid=1001',db))==balance_before+100001*len(settle_ids)
                 assert int(sql('SELECT COUNT(*) FROM payment_transactions',db))==tx_before+30
+                if root!=prior:
+                    assert sql("SELECT COUNT(*) FROM pays p JOIN payment_attempts a ON a.pay_row_id=p.id WHERE p.hash_id LIKE 'benchmark-write-%' AND (p.local_transition_known<>1 OR a.issued_at_us IS NULL)",db)=='0'
+                    assert sql('SELECT COUNT(*) FROM payment_attempts WHERE pay_row_id IN ('+','.join(map(str,settle_ids))+') AND local_verified_at_us IS NOT NULL',db)==str(len(settle_ids))
                 assert len(server.posts)+len(mcalls)==remote_before
                 samples.update({k+'_ms':owned.latency_distribution(v) for k,v in durations.items()})
                 return dict(latency=samples,
@@ -502,6 +513,11 @@ def main():
                 assert int(sql("SELECT COUNT(*) FROM payment_transactions WHERE evidence_payload LIKE 'achpa1:%'"))==r['stats']['converted_transactions']
                 assert code not in sql('SELECT evidence_payload FROM payment_transactions')
                 checks.append('canonical_invoice_facts_one_profile_no_raw_code_copy')
+                # Qualify the actual current writer schema before any
+                # new issuance/settlement, after historical DML/DDL proof.
+                owned.apply_current_adjacent_migration(w,env,DB)
+                migrated_payment=owned.payment_transition_values(w,env,DB)
+                assert php('snapshot_all',root=ROOT)==snapshot
                 current=dump_database(w,env,DB)
                 again=migrate('preview');assert again['stats']['converted_transactions']==0 and again['stats']['moved_profiles']==0
                 migrate('apply',again['plan_sha256']);assert dump_database(w,env,DB)==current
@@ -510,6 +526,7 @@ def main():
                 new_zip,new_backup=application_backup(w,env,RESTORED,ROOT,'payment-current')
                 restore_database(w,env,RESTORED,new_backup)
                 assert php('snapshot_all',root=ROOT,db=RESTORED)==snapshot
+                assert owned.payment_transition_values(w,env,RESTORED)==migrated_payment
                 checks.append('converted_application_backup_restore')
                 after_population=population(RESTORED)
                 assert after_population==before_population

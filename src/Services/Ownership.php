@@ -10,7 +10,7 @@ function achbotServiceOperationsPresent(mysqli $db): bool {
     if ($r===null) throw new RuntimeException('service_ownership_schema_missing');
     if ($r['TABLE_TYPE']!=='BASE TABLE' || strcasecmp((string)$r['ENGINE'],'InnoDB')!==0)
         throw new RuntimeException('service_ownership_schema_invalid');
-    $s=achbotProviderStatement($db,'SELECT resolution_kind,resolved_by,resolved_at,refund_entry_id,cancelled_count FROM service_operations LIMIT 0');
+    $s=achbotProviderStatement($db,'SELECT resolution_kind,resolved_by,resolved_at,refund_entry_id,cancelled_count,successful_at_us FROM service_operations LIMIT 0');
     $s->close();
     return true;
 }

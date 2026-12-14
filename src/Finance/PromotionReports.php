@@ -72,6 +72,8 @@ function achbotPromotionReportSnapshot(mysqli $db,int $id,?int $since,?int $unti
     if (!$rule) throw new DomainException('promotion_missing');
     if (in_array($rule['rule_mode'],['gift','topup'],true))
         return achbotWalletPromotionReportSnapshot($db,$rule,$since,$until,$route,$server,$plan,$audience);
+    $reward=$rule['rule_mode']==='reward';
+    if ($reward) require_once __DIR__.'/ServiceRewards.php';
     $where=['r.discount_id=?'];$types='i';$params=[$id];
     if ($since!==null) {$where[]='r.held_at>=FROM_UNIXTIME(?)';$types.='i';$params[]=$since;}
     if ($until!==null) {$where[]='r.held_at<FROM_UNIXTIME(?)';$types.='i';$params[]=$until;}
@@ -82,13 +84,17 @@ function achbotPromotionReportSnapshot(mysqli $db,int $id,?int $since,?int $unti
         $where[]="(CASE o.kind WHEN 'BUY' THEN JSON_VALUE(o.quote_payload,'$.request.variant') WHEN 'RENEW' THEN IF(o.command_kind='automatic_renewal','auto_renew','renew') WHEN 'ADD_VOLUME' THEN 'volume' WHEN 'ADD_TIME' THEN 'day' END)=?";
         $types.='s';$params[]=$route;
     }
-    $query="SELECT r.state AS usage_state,r.userid AS redemption_uid,".achbotServiceConversionColumns()."
+    $query="SELECT r.state AS usage_state,r.userid AS redemption_uid,r.id AS redemption_id,
+        r.award_key,r.award_state,r.award_active_key,r.service_reward_toman,r.wallet_entry_id,
+        w.id AS reward_entry,w.source_kind AS reward_kind,w.source_ref AS reward_ref,w.userid AS reward_uid,
+        w.user_row_id AS reward_owner,w.leg AS reward_leg,w.delta_toman AS reward_delta,w.actor_userid AS reward_actor,u.id AS owner_row,".achbotServiceConversionColumns()."
         FROM discount_redemptions r JOIN service_operations o ON o.id=r.service_operation_id".
-        achbotServiceConversionJoins()."
+        achbotServiceConversionJoins()." LEFT JOIN wallet_entries w ON w.id=r.wallet_entry_id LEFT JOIN users u ON u.id=o.user_row_id AND u.userid=o.userid
         WHERE ".implode(' AND ',$where).' AND r.service_operation_id>? ORDER BY r.service_operation_id LIMIT 500';
     $result=['held'=>0,'consumed'=>0,'released'=>0,'restored'=>0,'unknown'=>0,'funded'=>0,'completed'=>0,
         'recorded'=>0,'acknowledged'=>0,'base'=>0,'saving'=>0,'paid'=>0,'refunded'=>0,'net'=>0,
         'volume'=>0,'days'=>0,'recorded_volume'=>0,'recorded_days'=>0,'unique'=>0,'audience_unknown'=>0];
+    if ($reward) $result+=['bonus'=>0,'pending'=>0,'promised'=>0,'partial'=>0];
     $customers=[];
     $cursor=0;
     do {
@@ -102,14 +108,52 @@ function achbotPromotionReportSnapshot(mysqli $db,int $id,?int $since,?int $unti
             try {
                 if ((int)$row['redemption_uid']!==(int)$row['userid']) throw new DomainException('promotion_report_quote');
                 $quote=achbotServiceConversionQuote($row);
-                $facts=achbotDiscountQuoteFacts($quote);$fact=null;
-                foreach ($facts as $candidate) if ($candidate['id']===$id) $fact=$candidate;
+                $fact=null;
+                if ($reward) $fact=achbotServiceRewardQuoteFact($quote['request'],(int)$row['userid'],$row['command_kind']==='automatic_renewal');
+                else foreach (achbotDiscountQuoteFacts($quote) as $candidate) if ($candidate['id']===$id) $fact=$candidate;
+                if ($fact!==null && $fact['id']!==$id) throw new DomainException('promotion_report_fact');
                 if ($fact===null) throw new DomainException('promotion_report_fact');
                 $attribution=achbotPromotionReportAudience($quote,$fact);
                 if (!achbotPromotionReportAudienceMatches($attribution,$audience)) continue;
                 $included=true;
                 ++$result[$row['usage_state']];
                 if ($attribution===null) ++$result['audience_unknown'];
+                if ($reward) {
+                    $state=$row['usage_state'];$expected=achbotServiceRewardEarnedAmount($row,$quote,$fact);
+                    $amount=$expected>0?$expected:$fact['reward'];
+                    if ((int)$row['service_reward_toman']!==$amount ||
+                        !in_array($state,['held','released','consumed'],true))
+                        throw new DomainException('promotion_report_reward');
+                    $money=achbotServiceConversionMoneyFacts($row,$quote);
+                    $success=achbotServiceFullSuccessFact($row);
+                    $full=$success!==null&&$success['successful_at_us']!==null&&$success['net']===$fact['base'];
+                    $earned=$expected>0;
+                    if ($earned&&!$full) {
+                        $shape=achbotServiceResolutionShape($row,$quote['request']);
+                        if ($money['funded']!==1||$shape['amount']!==$money['refunded']||
+                            $shape['retained']!==(int)$row['recorded'])
+                            throw new DomainException('promotion_report_reward_partial');
+                    }
+                    achbotDiscountVerifyAward($fact,(int)$row['userid'],$row,$state==='released'?['released']:($earned?['earned']:['reserved']));
+                    if ($state==='consumed') {
+                        if (!$earned || $row['wallet_entry_id']===null || (int)$row['reward_entry']!==(int)$row['wallet_entry_id'] ||
+                            $row['reward_kind']!=='wallet_service_reward' || $row['reward_ref']!==(string)$row['redemption_id'] ||
+                            (int)$row['reward_owner']!==(int)$row['user_row_id'] || (int)$row['reward_uid']!==(int)$row['userid'] ||
+                            (int)$row['reward_delta']!==$amount || (int)$row['reward_leg']!==0 || (int)$row['reward_actor']!==0)
+                            throw new DomainException('promotion_report_reward_credit');
+                    } elseif ($row['wallet_entry_id']!==null) throw new DomainException('promotion_report_reward_credit');
+                    if ($expected===0&&$state!=='released') throw new DomainException('promotion_report_reward_release');
+                    if ($state==='released') {
+                        if ($expected!==0) throw new DomainException('promotion_report_reward_release');
+                        continue;
+                    }
+                    achbotServiceConversionAdd($result,['funded'=>$money['funded'],'completed'=>(int)$full,
+                        'net'=>$earned?$money['net']:0,'bonus'=>$state==='consumed'?$amount:0,
+                        'pending'=>$earned&&$state==='held'?$amount:0,'promised'=>$expected===null&&$state==='held'?$amount:0,
+                        'partial'=>$earned&&!$full?1:0]);
+                    if ($state==='consumed') $customers[(string)$row['userid']]=true;
+                    continue;
+                }
                 if (!in_array($row['usage_state'],['consumed','restored'],true)) continue;
                 $original=achbotServiceConversionFacts($row,$quote);
                 if ($original['funded']!==1) throw new DomainException('promotion_report_debit');

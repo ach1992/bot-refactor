@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Actual wallet promotion routes and financial settlement, isolated MariaDB."""
 from catalog_fixture import message as catalog_message
-from rich_presentation_fixture import visible_body
+from rich_presentation_fixture import visible_body, promotion_section_group
 import argparse, json, subprocess, time
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -14,10 +14,41 @@ def exercise():
         def sql(q):
             return owned.sql_command(w,env,q,DB).strip()
         seed(sql)
-        driver=w/'wallet-promotion.php';write_route_driver(driver, DRIVER)
+        # Use the installed common audience tree and both real read paths.
+        probe=r'''
+case 'credited_activity_fixture':
+    require_once $root.'/src/Customers/Audience.php';
+    $now=(int)$spec['now'];$results=[];
+    if (!empty($spec['tz'])) {
+        $z=$connection->prepare('SET time_zone=?');$zone=$spec['tz'];
+        $z->bind_param('s',$zone);$z->execute();$z->close();
+    }
+    if (!empty($spec['collation'])) {
+        $z=$connection->prepare('SET collation_connection=?');$collation=$spec['collation'];
+        $z->bind_param('s',$collation);$z->execute();$z->close();
+    }
+    foreach ($spec['definitions'] as $definition) {
+        $facts=[];
+        achbotAudienceVisit($connection,$definition,$now,[],static function(array $page)use(&$facts):bool {
+            foreach ($page as $row) $facts[$row['userid']]=$row['matched'];
+            return true;
+        });
+        $connection->begin_transaction();
+        try {
+            foreach ($spec['users'] as $uid) {
+                $owner=achbotWalletLockOwnerLocked($connection,$uid);
+                if (achbotAudienceMatchFact($connection,$owner['id'],$definition,$now,true)!==$facts[$uid])
+                    throw new RuntimeException('credited_activity_locked_parity');
+            }
+        } finally {$connection->rollback();}
+        $results[]=array_map(static fn($uid)=>$facts[$uid],$spec['users']);
+    }
+    $events[]=['credited_activity',$results];break;
+'''
+        driver=w/'wallet-promotion.php';write_route_driver(driver,DRIVER.replace("case 'promotion_report':",probe+"case 'promotion_report':"))
         seq=100000
         cases=[]
-        def run(op,expected_dispatch=None,**kw):
+        def run(op,expected_dispatch=None,expected_recovery_failure=None,**kw):
             nonlocal seq
             seq+=1
             spec=dict(op=op,update_id=seq,message_id=seq,sent_id=seq+1,fixture_mt_seed=seq)
@@ -27,14 +58,17 @@ def exercise():
             diagnostics=[]
             for line in p.stderr.splitlines():
                 if not line.startswith('[AChBot] '):
-                    raise RuntimeError(f'{op}: unexpected diagnostic {line}')
+                    raise RuntimeError(f'{op}: unexpected diagnostic {p.stderr[-5000:]}')
                 event=json.loads(line[9:])
                 if event.get('level')!='info':
-                    assert op=='dispatch_fixture' and expected_dispatch is not None and event.get('event')=='achbot.delivery.followup_result' and event.get('followup_id')==spec['intent'] and (event.get('state'),event.get('result'),event.get('telegram_error_code'))==expected_dispatch,event
+                    if op=='wallet_bonus_recovery_fixture' and expected_recovery_failure is not None:
+                        assert event.get('event')=='achbot.finance.wallet_bonus_recovery_deferred' and event.get('pay_id')==expected_recovery_failure,event
+                    else:
+                        assert op=='dispatch_fixture' and expected_dispatch is not None and event.get('event')=='achbot.delivery.followup_result' and event.get('followup_id')==spec['intent'] and (event.get('state'),event.get('result'),event.get('telegram_error_code'))==expected_dispatch,event
                     diagnostics.append(event)
             if p.returncode:
                 raise RuntimeError(f'{op}: {p.returncode} {p.stderr[-2500:]} {p.stdout[-1000:]}')
-            assert len(diagnostics)==(1 if expected_dispatch else 0),(op,diagnostics)
+            assert len(diagnostics)==(1 if expected_dispatch or expected_recovery_failure is not None else 0),(op,diagnostics)
             return json.loads(p.stdout)
         def rule(mode,code,amount,typ='amount',quota=1,limit=1,priority=0):
             sql(f"INSERT INTO discounts(hash_id,rule_mode,title,rule_config,type,amount,expire_date,expire_count,can_use,is_active,starts_at,priority) VALUES ('{code}','{mode}','{code}','{{}}','{typ}',{amount},0,{quota},{limit},1,0,{priority})")
@@ -120,6 +154,74 @@ def exercise():
         assert '120,000' in notice and '20,000' in notice,notice
         assert recovery_notices(pid)==0
         cases.append('top-up preview, exact admission, original receipt, principal+bonus and replay')
+        # Current credit proof is based on the original receipt + ledger,
+        # not a terminal-looking legacy invoice, bonus, transfer or balance.
+        def credited(measure,value,operator='exactly',**extra):
+            return dict(kind='activity',metrics=['credited_topup'],measure=measure,operator=operator,value=value,**extra)
+        credit_time=int(sql(f"SELECT TIMESTAMPDIFF(SECOND,'1970-01-01 00:00:00',w.created_at) FROM wallet_entries w JOIN payment_attempts a ON a.wallet_credit_entry_id=w.id WHERE a.pay_row_id={pid}"))
+        clock=max(int(time.time()),credit_time)
+        def facts(definitions,zone=None,collation=None):
+            before=sql("CHECKSUM TABLE users,pays,payment_attempts,payment_transactions,wallet_entries,discount_redemptions")
+            result=run('credited_activity_fixture',definitions=definitions,users=[2001,2002],now=clock,tz=zone,collation=collation)['events']
+            assert len(result)==1 and result[0][0]=='credited_activity',result
+            assert sql("CHECKSUM TABLE users,pays,payment_attempts,payment_transactions,wallet_entries,discount_redemptions")==before
+            return result[0][1]
+        at_credit={'kind':'absolute','from':credit_time,'to':credit_time}
+        before_credit={'kind':'absolute','from':credit_time-2,'to':credit_time-1}
+        defs=[credited('count',1),credited('sum',100000),credited('sum',120000),
+              credited('count',1,period=at_credit),credited('count',0,period=before_credit),
+              credited('first_time',credit_time),credited('last_time',credit_time),
+              credited('sum',1,'at_least'),credited('count',0)]
+        expected=[[True,False],[True,False],[False,False],[True,False],[True,True],
+                  [True,None],[True,None],[True,False],[False,True]]
+        assert facts(defs)==expected,facts(defs)
+        # The ledger writes UTC independent of session timezone.
+        assert facts(defs,'+03:30')==expected
+        bank={'methods':['bank_transfer']}
+        other={'methods':['zarinpal']}
+        chain={'networks':['BEP20']}
+        def paid(measure,value,operator='exactly',**extra):
+            return dict(credited(measure,value,operator,**extra),metrics=['credited_payment'])
+        # Method comes from the proven original receipt. A fiat receipt
+        # cannot satisfy a blockchain network predicate. Payment credits
+        # count once; the gift and the promotional credit do not count.
+        assert facts([credited('count',1,payment=bank),credited('sum',100000,payment=bank),
+                      credited('count',0,payment=other),credited('count',0,payment=chain),
+                      paid('count',1),paid('sum',100000,payment=bank)])==[
+                        [True,False],[True,False],[True,True],[True,True],[True,False],[True,False]]
+
+        pin=sql(f"SELECT wallet_invoice_sha256 FROM payment_attempts WHERE pay_row_id={pid}")
+        sql(f"UPDATE payment_attempts SET wallet_invoice_sha256=REPEAT('0',64) WHERE pay_row_id={pid}")
+        try:
+            assert facts([credited('count',1),credited('sum',1,'at_least'),
+                          dict(credited('count',0),negated=True),
+                          credited('count',0,payment=other),
+                          dict(credited('count',0,payment=bank),negated=True)])==[
+                              [None,False],[None,False],[None,False],[None,True],[None,False]]
+        finally:
+            sql(f"UPDATE payment_attempts SET wallet_invoice_sha256='{pin}' WHERE pay_row_id={pid}")
+        sql("INSERT INTO pays(hash_id,user_id,type,price,request_date,state) VALUES ('legacy-credit-fixture',2001,'INCREASE_WALLET',50000,1700000000,'approved')")
+        try:
+            assert facts([credited('count',1),credited('count',1,'at_least'),credited('sum',100000,'at_least'),
+                          credited('sum',150000),credited('count',0,period=before_credit)])==[
+                            [None,False],[True,False],[True,False],[None,False],[None,True]]
+        finally:
+            sql("DELETE FROM pays WHERE hash_id='legacy-credit-fixture'")
+        # Combining different original activity types still uses the shared
+        # stream. A verified top-up is not duplicated as a service purchase.
+        sql("INSERT INTO pays(hash_id,user_id,type,price,request_date,state) VALUES ('mixed-credit-buy-fixture',2001,'BUY_SUB',100,1700000000,'approved')")
+        try:
+            mixed=dict(credited('count',2),metrics=['buy','credited_topup'])
+            principal=credited('sum',100000)
+            mixed_last=dict(credited('last_time',credit_time),metrics=['buy','credited_topup'])
+            for collation in ('utf8mb4_general_ci','utf8mb4_unicode_ci','utf8mb4_bin'):
+                assert facts([mixed,principal,mixed_last],collation=collation)==[[True,False],[True,False],[True,None]]
+                reverse=dict(mixed,metrics=['credited_topup','buy'])
+                assert facts([reverse],collation=collation)==[[True,False]]
+        finally:
+            sql("DELETE FROM pays WHERE hash_id='mixed-credit-buy-fixture'")
+        cases.append('verified recharge activity principal actual UTC instant and unknown original evidence')
+
         def report(id):
             return run('promotion_report',rule=id)['events'][0][1]
         rep=report(g)
@@ -268,9 +370,45 @@ def exercise():
         # Every registered manual method uses the original admitted nominal
         # amount, not the displayed bank suffix or converted asset.
         sql(f"UPDATE discounts SET is_active=0 WHERE id={t2}")
+        fair=rule('topup','topup:fair-recovery',30000,quota=2,limit=1)
+        queued=[]
+        for uid in (2081,2082):
+            sql(f"INSERT INTO users(userid,name,username,wallet,date,isAdmin,is_agent,discount_percent,first_start) VALUES ({uid},'Fair','fixture',2147373647,'1700000000',0,0,'{{}}','sent')")
+            pid,h,_=draft(uid)
+            assert run('discount_issue_fixture',actor=uid,pay=pid,hash=h,mode='topup')['events'][0]==['issue','issued']
+            assert run('discount_evidence_fixture',actor=uid,pay=pid,mode='topup')['events'][0]==['admit',True]
+            run('settle_fixture',actor=uid,pay=pid)
+            assert balance(uid)==2147473647
+            claim=int(sql(f"SELECT id FROM discount_redemptions WHERE wallet_pay_id={pid} AND discount_id={fair} AND state='held' AND recovery_order_at IS NOT NULL"))
+            queued.append((uid,pid,claim))
+            run('wallet_transfer',actor=uid,callback='transferMyWallet')
+            run('wallet_transfer',actor=uid,text='2002')
+            run('wallet_transfer',actor=uid,text='50000')
+            assert balance(uid)==2147423647
+        first,second=queued
+        assert first[2]<second[2]
+        first_order=sql(f"SELECT recovery_order_at FROM discount_redemptions WHERE id={first[2]}")
+        sql(f"CREATE TRIGGER fixture_topup_fair_fail BEFORE INSERT ON wallet_entries FOR EACH ROW SET NEW.delta_toman=IF(NEW.source_kind='wallet_topup_bonus' AND NEW.source_ref='{first[2]}',0,NEW.delta_toman)")
+        try:
+            assert run('wallet_bonus_recovery_fixture',limit=1,expected_recovery_failure=first[1])['events']==[['recovered',0]]
+            assert sql(f"SELECT recovery_order_at FROM discount_redemptions WHERE id={first[2]}")>first_order
+            assert run('wallet_bonus_recovery_fixture',limit=1)['events']==[['recovered',1]]
+            assert balance(first[0])==2147423647 and balance(second[0])==2147453647
+            assert sql(f"SELECT state FROM discount_redemptions WHERE id={first[2]}")=='held'
+        finally:sql('DROP TRIGGER fixture_topup_fair_fail')
+        assert run('wallet_bonus_recovery_fixture',limit=1)['events']==[['recovered',1]]
+        assert run('wallet_bonus_recovery_fixture',limit=1)['events']==[['recovered',0]]
+        assert all(balance(uid)==2147453647 for uid,_,_ in queued)
+        assert sql(f"SELECT COUNT(*) FROM wallet_entries WHERE source_kind='wallet_topup_bonus' AND source_ref IN ('{first[2]}','{second[2]}') AND delta_toman=30000")=='2'
+        sql(f"UPDATE discounts SET is_active=0 WHERE id={fair}")
+        cases.append('top-up recovery fairness after persistent credit failure')
         manual=rule('topup','topup:manual-all',10,'percent',-1,-1)
         sql("UPDATE setting SET value=JSON_SET(value,'$.manualTrxWallet','TJRabPrwbZy45sbavfcjinPJC18kjpRTv8','$.manualTrxRateToman',1000) WHERE type='PAYMENT_KEYS'")
+        def credited_total():
+            return int(sql("SELECT COALESCE(SUM(delta_toman),0) FROM wallet_entries WHERE userid=2001 AND source_kind='payment_credit'"))
+        manual_events=[]
         for method,network in [('gift_card',None),('manual_usdt','BEP20'),('manual_trx','TRON')]:
+            original_total=credited_total()
             pid,h,_=draft()
             r=run('discount_issue_fixture',pay=pid,hash=h,mode='topup',method=method,network=network)
             assert r['events'][0]==['issue','issued'],(method,r)
@@ -281,8 +419,114 @@ def exercise():
             assert balance()==a+110000
             assert run('settle_fixture',pay=pid)['events'][0][1]['credit']['replayed'] and balance()==a+110000
             assert sql(f"SELECT CONCAT(r.state,':',w.delta_toman) FROM discount_redemptions r JOIN wallet_entries w ON w.id=r.wallet_entry_id WHERE r.wallet_pay_id={pid}")=='consumed:10000'
+            assert credited_total()==original_total+100000
+            assert facts([credited('sum',original_total+100000)])==[[True,False]]
+            scope={'methods':[method]}
+            tests=[credited('count',1,payment=scope),paid('sum',100000,payment=scope)]
+            expected=[[True,False],[True,False]]
+            if network:
+                tests.extend([credited('count',1,payment=dict(scope,networks=[network])),
+                              credited('count',0,payment=dict(scope,networks=['TRC20'])),
+                              credited('count',1,payment={'networks':[network]})])
+                expected.extend([[True,False],[True,True],[True,False]])
+            assert facts(tests)==expected,(method,facts(tests))
+            entry=int(sql(f"SELECT wallet_credit_entry_id FROM payment_attempts WHERE pay_row_id={pid}"))
+            original_stamp=sql(f"SELECT created_at FROM wallet_entries WHERE id={entry}")
+            manual_events.append((entry,original_stamp,pid))
+        # Reposition only owned disposable ledger fixtures. UTC midnight and
+        # the overnight start-day rule must use credit time, not request time.
+        from datetime import datetime,timezone
+        clock=max(int(time.time()),int(sql("SELECT MAX(TIMESTAMPDIFF(SECOND,'1970-01-01 00:00:00',created_at)) FROM wallet_entries")))
+        monday=int(datetime(2024,1,1,tzinfo=timezone.utc).timestamp())
+        times=[monday+23*3600,monday+24*3600+3600,monday+24*3600+2*3600]
+        window={'kind':'absolute','from':times[0],'to':times[-1]}
+        matching={'methods':['gift_card','manual_trx']}
+        calendar={'timezone':'UTC','weekdays':[1],'start':22*3600,'end':3*3600}
+        try:
+            for (entry,_,_),ts in zip(manual_events,times):
+                sql(f"UPDATE wallet_entries SET created_at=DATE_ADD('1970-01-01 00:00:00',INTERVAL {ts} SECOND) WHERE id={entry}")
+            tests=[credited('count',2,period=window,payment=matching),
+                   credited('streak',1,period=window,payment=matching),
+                   credited('streak',2,period=window,payment=matching),
+                   credited('count',3,period=window,calendar=calendar),
+                   credited('streak',3,period=window,calendar=calendar),
+                   credited('streak',2,period=window,max_gap_seconds=3600),
+                   credited('streak',1,period=window,max_gap_seconds=3599),
+                   credited('count',2,period=window,calendar=dict(calendar,end=2*3600)),
+                   credited('streak',0,period=window,calendar=dict(calendar,end=2*3600))]
+            expected_first=[True,True,False,True,True,True,True,True,True]
+            assert [v[0] for v in facts(tests,'+03:30')]==expected_first,facts(tests)
+            # A corrupted original can belong anywhere in the selected
+            # history. Even an apparent final success cannot prove a streak.
+            last=manual_events[-1][2]
+            pin=sql(f"SELECT wallet_invoice_sha256 FROM payment_attempts WHERE pay_row_id={last}")
+            try:
+                sql(f"UPDATE payment_attempts SET wallet_invoice_sha256=REPEAT('0',64) WHERE pay_row_id={last}")
+                assert facts([credited('streak',1,period=window,payment=matching)])[0][0] is None
+            finally:
+                sql(f"UPDATE payment_attempts SET wallet_invoice_sha256='{pin}' WHERE pay_row_id={last}")
+            # Both instances of a repeated DST wall-clock hour qualify.
+            fall=int(datetime(2024,11,3,5,30,tzinfo=timezone.utc).timestamp())
+            for (entry,_,_),ts in zip(manual_events,[fall,fall+3600,fall+7200]):
+                sql(f"UPDATE wallet_entries SET created_at=DATE_ADD('1970-01-01 00:00:00',INTERVAL {ts} SECOND) WHERE id={entry}")
+            dst={'timezone':'America/New_York','weekdays':[7],'start':3600,'end':7200}
+            period={'kind':'absolute','from':fall,'to':fall+7200}
+            assert [v[0] for v in facts([credited('count',2,period=period,calendar=dst),credited('streak',0,period=period,calendar=dst)])]==[True,True]
+        finally:
+            for entry,stamp,_ in manual_events:
+                sql(f"UPDATE wallet_entries SET created_at='{stamp}' WHERE id={entry}")
+        cases.append('verified credit calendar and consecutive success history')
+        cases.append('verified payment and recharge history method network and unknown proof')
         sql(f"UPDATE discounts SET is_active=0 WHERE id={manual}")
         cases.append('all registered manual methods preserve nominal reward and original replay')
+        # Current method/network conditions pin only the chosen original.
+        specific=rule('topup','topup:method-specific',25,'percent',-1,-1,priority=20)
+        condition={'kind':'all','conditions':[
+            {'kind':'transaction_price','operator':'at_least','value':100000},
+            {'kind':'any','conditions':[
+                {'kind':'transaction_method','value':['bank_transfer']},
+                {'kind':'all','conditions':[
+                    {'kind':'transaction_method','value':['manual_usdt']},
+                    {'kind':'transaction_network','value':['BEP20']}]}]}]}
+        sql(f"UPDATE discounts SET rule_config='{json.dumps({'transaction_conditions':condition})}' WHERE id={specific}")
+        def choice_context(pid):
+            return json.loads(sql(f"SELECT checkout_draft_context FROM pays WHERE id={pid}"))
+        pid,h,r=draft()
+        assert '125,000' in body(r) and 'BEP20' in body(r),r
+        c=choice_context(pid)
+        assert 'wallet_bonus' not in c and set(c['wallet_bonus_choices'])=={'bank_transfer:','manual_usdt:BEP20'},c
+        assert sql(f"SELECT COUNT(*) FROM discount_redemptions WHERE wallet_pay_id={pid}")=='0'
+        sql(f"UPDATE discounts SET amount=30 WHERE id={specific}")
+        r=run('discount_issue_fixture',pay=pid,hash=h,mode='topup')
+        assert r['events'][0]==['denied','discount_wallet_topup_quote_changed'],r
+        assert sql(f"SELECT COUNT(*) FROM payment_attempts WHERE pay_row_id={pid}")=='0'
+        assert sql(f"SELECT COUNT(*) FROM discount_redemptions WHERE wallet_pay_id={pid}")=='0'
+        # An unrelated choice whose actual terms did not change remains valid.
+        assert run('discount_issue_fixture',pay=pid,hash=h,mode='topup',method='gift_card')['events'][0]==['issue','issued']
+        assert not set(choice_context(pid)) & {'wallet_bonus_choices','wallet_bonus'}
+        assert run('discount_evidence_fixture',pay=pid,mode='topup',method='gift_card')['events'][0]==['admit',True]
+        a=balance();run('settle_fixture',pay=pid);assert balance()==a+100000
+        assert sql(f"SELECT COUNT(*) FROM discount_redemptions WHERE wallet_pay_id={pid}")=='0'
+        sql(f"UPDATE discounts SET amount=25 WHERE id={specific}")
+        for method,network in [('bank_transfer',None),('manual_usdt','BEP20')]:
+            pid,h,r=draft()
+            if method=='bank_transfer':
+                r=run('manual_checkout',callback='pm_b_'+h,message_id=current_message(pid))
+                assert '125,000' in body(r),r
+            else:
+                assert run('discount_issue_fixture',pay=pid,hash=h,mode='topup',method=method,network=network)['events'][0]==['issue','issued']
+            c=choice_context(pid)
+            assert 'wallet_bonus_choices' not in c and c['wallet_bonus']['payment']=={'method':method,'network':network,'network_known':True},c
+            assert sql(f"SELECT state FROM discount_redemptions WHERE wallet_pay_id={pid}")=='held'
+            sql(f"UPDATE discounts SET is_active=0,amount=30 WHERE id={specific}")
+            assert run('discount_evidence_fixture',pay=pid,mode='topup',method=method)['events'][0]==['admit',True]
+            a=balance();run('settle_fixture',pay=pid)
+            assert balance()==a+125000
+            assert run('settle_fixture',pay=pid)['events'][0][1]['credit']['replayed'] and balance()==a+125000
+            assert sql(f"SELECT CONCAT(r.state,':',w.delta_toman) FROM discount_redemptions r JOIN wallet_entries w ON w.id=r.wallet_entry_id WHERE r.wallet_pay_id={pid}")=='consumed:25000'
+            sql(f"UPDATE discounts SET is_active=1,amount=25 WHERE id={specific}")
+        sql(f"UPDATE discounts SET is_active=0 WHERE id={specific}")
+        cases.append('method-specific recharge selection admission settlement and replay')
         # Unknown prompt delivery cannot arm a typed gift redemption.
         g2=rule('gift','NEXTGIFT',1500,quota=1,limit=-1)
         run('wallet_gift',callback='walletGift',edit_result={})
@@ -311,6 +555,9 @@ def exercise():
                 if b.get('callback_data','').endswith('_'+tail))
         def admin(**kw):return run('promotion_admin',actor=kw.pop('actor',9001),**kw)
         def click(r,tail):
+            group=promotion_section_group(tail)
+            if not any(b.endswith('_'+tail) for b in buttons(r)) and group and any(b.endswith('_'+group) for b in buttons(r)):
+                r=click(r,group)
             cb=next((b for b in buttons(r) if b.endswith('_'+tail)),None)
             assert cb,(tail,r)
             assert len(cb.encode())<=64,cb
@@ -451,7 +698,10 @@ def exercise():
         sql("""INSERT INTO customer_segments(title,definition,revision) VALUES ('Wallet recipients','{"kind":"users","ids":[2001]}',REPEAT('c',32))""")
         sid=int(sql("SELECT id FROM customer_segments WHERE title='Wallet recipients'"))
         r=admin(callback='promoEdit_topup_0');r=admin(text='Wallet Topup')
+        assert msg('guide_no_min') not in body(r) and msg('guide_no_cap') not in body(r),r
+        r=click(r,'section_benefits')
         assert msg('guide_no_min') in body(r) and msg('guide_no_cap') in body(r),r
+        r=click(r,'home')
         r=click(r,'section_benefits');r=click(r,'field_money')
         assert msg('guide_unset') in body(r) and msg('guide_no_discount') not in body(r),r
         assert any(b.endswith('_choose_fixed') for b in buttons(r)),r
@@ -484,21 +734,30 @@ def exercise():
         r=click(r,'toggle_'+str(extra));r=click(r,'confirm_selection')
         assert working()['draft']['config']['segments']==[sid]
         assert 'audience' not in working()['draft']['config']
+        r=click(r,'section_transaction');r=click(r,'field_transaction')
+        r=click(r,'metric_replace');r=click(r,'metric_category_commercial')
+        r=click(r,'pick_transaction_method');r=click(r,'commercial_toggle_bank_transfer')
+        r=click(r,'commercial_confirm')
+        method_condition={'kind':'transaction_method','value':['bank_transfer']}
+        assert working()['draft']['config']['transaction_conditions']==method_condition
+        r=click(r,'return');r=click(r,'home')
         topup_draft=working()['draft']
         r=preview(r,['Wallet Topup','25%','15,000','115,000','Wallet recipients','تعداد دریافت قطعی هدیه'])
         topup_view=preview_sections(r)
         assert topup_view[msg('wallet_topup_benefits')]=='\n'.join([value('wallet_bonus_amount','25%'),value('wallet_min',50000),value('wallet_cap',15000)]),topup_view
         assert topup_view[msg('guide_schedule')]==schedule(topup_draft),topup_view
         assert topup_view[msg('wallet_topup_limits')]=='\n'.join([catalog_message('payment.campaigns.quota_total')+': 2',value('limit',1),value('priority',10)]),topup_view
-        assert topup_view[msg('preview_estimate_title')]=='\n'.join([msg('wallet_estimate',count='1'),msg('wallet_topup_sample',principal='100,000',bonus='15,000',total='115,000'),msg('wallet_priority_note')]),topup_view
+        assert topup_view[msg('preview_estimate_title')]=='\n'.join([msg('wallet_estimate',count='1'),msg('commercial_preview_note'),msg('wallet_topup_sample',principal='100,000',bonus='15,000',total='115,000'),msg('wallet_priority_note')]),topup_view
         assert msg('preview_any_named_group') in topup_view[catalog_message('payment.campaigns.eligibility')] and 'Wallet recipients revised' in topup_view[catalog_message('payment.campaigns.eligibility')],topup_view
         assert msg('wallet_benefits') not in topup_view and msg('wallet_limits') not in topup_view,topup_view
         r=click(r,'confirm')
         tid=int(sql("SELECT id FROM discounts WHERE title='Wallet Topup'"))
         assert sql(f'SELECT CONCAT(rule_mode,":",type,":",amount,":",is_active,":",min_price,":",max_discount,":",priority,":",expire_count,":",can_use) FROM discounts WHERE id={tid}')=='topup:percent:25:1:50000:15000:10:2:1',r
         r=admin(callback='promoList_topup_0')
-        assert next(b for b in buttons(r) if b.startswith('promoO_topup_')).startswith('promoO_topup_'+str(tid)+'_'),r
+        assert [int(b.split('_')[2]) for b in buttons(r) if b.startswith('promoO_topup_')][:2]==[specific,tid],r
         assert not any(b.startswith('copyHashId') for b in buttons(r)),r
+        assert json.loads(sql(f"SELECT rule_config FROM discounts WHERE id={tid}"))['transaction_conditions']==method_condition
+        cases.append('method-specific recharge shared editor preview and exact saved terms')
         cases.append('top-up guided preview and activation')
         cases.append('rich_wallet_gift_and_topup_mode_specific_terms_and_samples')
         # Saved recharge quota uses the same mode-aware copy and original facts.
@@ -764,6 +1023,100 @@ def exercise():
             assert sql(f"SELECT state FROM discount_redemptions WHERE discount_id={rid}")=='consumed'
             sql(f"UPDATE discounts SET is_active=0 WHERE id={rid}")
         cases.append('wallet_inline_reference_graph_revision_original_gift_and_topup')
+
+        # The same tier model credits only the highest qualifying benefit
+        # on the verified principal, never the sum of the earlier tiers.
+        rid=rule('topup','topup:tier',0,quota=4,limit=-1,priority=30000)
+        pattern=dict(kind='tiers',metric='price',maximum=200000,tiers=[
+            dict(threshold=50000,effects=dict(money=dict(type='amount',amount=1000))),
+            dict(threshold=100000,effects=dict(money=dict(type='percent',amount=20,cap=15000))),
+            dict(threshold=150000,effects=dict(money=dict(type='amount',amount=25000)))])
+        cfg=dict(benefit_pattern=pattern)
+        sql(f"UPDATE discounts SET rule_config='{json.dumps(cfg)}' WHERE id={rid}")
+        pid,h,r=draft()
+        assert '115,000' in body(r),r
+        assert run('discount_issue_fixture',pay=pid,hash=h,mode='topup')['events'][0]==['issue','issued']
+        original=json.loads(sql(f"SELECT wallet_facts FROM discount_redemptions WHERE wallet_pay_id={pid}"))
+        assert original['pattern']['threshold']==100000 and original['bonus']==15000,original
+        sql(f"UPDATE discounts SET is_active=0 WHERE id={rid}")
+        assert run('discount_evidence_fixture',pay=pid,mode='topup')['events'][0]==['admit',True]
+        before=balance();run('settle_fixture',pay=pid)
+        assert balance()==before+115000
+        assert run('settle_fixture',pay=pid)['events'][0][1]['credit']['replayed'] and balance()==before+115000
+        assert json.loads(sql(f"SELECT wallet_facts FROM discount_redemptions WHERE wallet_pay_id={pid}"))==original
+        cases.append('tiered topup highest threshold capped original principal and replay')
+
+        # A fresh customer has exactly zero verified recharge history.
+        # The pending principal is not part of its own retained basis.
+        uid=29401
+        sql(f"INSERT INTO users(userid,name,username,wallet,date,isAdmin,first_start) VALUES ({uid},'History fixture','history_fixture',1000000,'1700000000',0,'sent')")
+        rid=rule('topup','topup:history-tier',0,quota=-1,limit=-1,priority=40000)
+        cfg=dict(benefit_pattern=dict(kind='tiers',metric='history',
+            history=dict(kind='activity',metrics=['credited_topup'],measure='sum'),
+            tiers=[dict(threshold=0,effects=dict(money=dict(type='amount',amount=1000))),
+                   dict(threshold=100000,effects=dict(money=dict(type='percent',amount=20,cap=15000)))]))
+        sql(f"UPDATE discounts SET rule_config='{json.dumps(cfg)}' WHERE id={rid}")
+        # Existing fixture settlement owner is 2001, so use an exact
+        # original payment belonging to the new customer only through
+        # the fixture's actor-bound command path.
+        pid,h,r=draft(uid)
+        assert '101,000' in body(r),r
+        assert run('discount_issue_fixture',pay=pid,hash=h,mode='topup',actor=uid)['events'][0]==['issue','issued']
+        original=json.loads(sql(f"SELECT wallet_facts FROM discount_redemptions WHERE wallet_pay_id={pid}"))
+        assert original['pattern']['value']==0 and original['bonus']==1000,original
+        sql(f"UPDATE discounts SET is_active=0 WHERE id={rid}")
+        assert run('discount_evidence_fixture',pay=pid,mode='topup',actor=uid)['events'][0]==['admit',True]
+        before=balance(uid);run('settle_fixture',pay=pid,actor=uid)
+        assert balance(uid)==before+101000
+        assert run('settle_fixture',pay=pid,actor=uid)['events'][0][1]['credit']['replayed'] and balance(uid)==before+101000
+        sql(f"UPDATE discounts SET is_active=1 WHERE id={rid}")
+        pid2,h2,r=draft(uid)
+        assert '115,000' in body(r),r
+        assert run('discount_issue_fixture',pay=pid2,hash=h2,mode='topup',actor=uid)['events'][0]==['issue','issued']
+        next_fact=json.loads(sql(f"SELECT wallet_facts FROM discount_redemptions WHERE wallet_pay_id={pid2}"))
+        assert next_fact['pattern']['value']==100000 and next_fact['bonus']==15000,next_fact
+        sql(f"UPDATE discounts SET is_active=0 WHERE id={rid}")
+        cases.append('historical topup tier original verified principal only and frozen replay')
+
+        # Explicit one-per-lifetime rule: the original verified principal
+        # earns its key only after credit; expiry releases it for a retry.
+        uid=29402
+        sql(f"INSERT INTO users(userid,name,username,wallet,date,isAdmin,first_start) VALUES ({uid},'Milestone fixture','milestone_fixture',1000000,'1700000000',0,'sent')")
+        rid=rule('topup','topup:milestone',0,quota=-1,limit=-1,priority=40001)
+        cfg=dict(benefit_pattern=dict(kind='tiers',metric='history',candidate=True,cadence=dict(kind='once'),
+            history=dict(kind='activity',metrics=['credited_topup'],measure='count'),
+            tiers=[dict(threshold=1,effects=dict(money=dict(type='amount',amount=9000)))]))
+        sql(f"UPDATE discounts SET rule_config='{json.dumps(cfg)}' WHERE id={rid}")
+        pid,h,r=draft(uid)
+        assert '109,000' in body(r),r
+        assert run('discount_issue_fixture',pay=pid,hash=h,mode='topup',actor=uid)['events'][0]==['issue','issued']
+        key=sql(f"SELECT award_key FROM discount_redemptions WHERE wallet_pay_id={pid}")
+        assert len(key)==64 and sql(f"SELECT CONCAT(state,':',award_state,':',award_active_key) FROM discount_redemptions WHERE wallet_pay_id={pid}")=='held:reserved:'+key
+        pid2,h2,r=draft(uid)
+        assert '109,000' not in body(r),r
+        assert sql(f"SELECT COUNT(*) FROM discount_redemptions WHERE discount_id={rid}")=='1'
+        deadline=int(sql(f'SELECT invoice_expires_at FROM payment_attempts WHERE pay_row_id={pid}'))
+        assert run('discount_expire_fixture',pay=pid,clock=deadline+100,actor=uid)['events'][0]==['expire',True]
+        assert sql(f"SELECT CONCAT(state,':',award_state,':',award_active_key IS NULL) FROM discount_redemptions WHERE wallet_pay_id={pid}")=='released:released:1'
+        pid3,h3,r=draft(uid)
+        assert '109,000' in body(r),r
+        assert run('discount_issue_fixture',pay=pid3,hash=h3,mode='topup',actor=uid)['events'][0]==['issue','issued']
+        assert sql(f"SELECT award_key FROM discount_redemptions WHERE wallet_pay_id={pid3}")==key
+        original=json.loads(sql(f"SELECT wallet_facts FROM discount_redemptions WHERE wallet_pay_id={pid3}"))
+        assert original['pattern']['value']==1 and original['award']['milestone']=='once'
+        sql(f"UPDATE discounts SET rule_config=JSON_SET(rule_config,'$.benefit_pattern.tiers[0].effects.money.amount',9900),is_active=0 WHERE id={rid}")
+        a=balance(uid)
+        assert run('discount_evidence_fixture',pay=pid3,mode='topup',actor=uid)['events'][0]==['admit',True]
+        run('settle_fixture',pay=pid3,actor=uid)
+        assert balance(uid)==a+109000
+        assert run('settle_fixture',pay=pid3,actor=uid)['events'][0][1]['credit']['replayed']
+        assert balance(uid)==a+109000
+        assert sql(f"SELECT CONCAT(state,':',award_state,':',award_active_key) FROM discount_redemptions WHERE wallet_pay_id={pid3}")=='consumed:earned:'+key
+        sql(f"UPDATE discounts SET is_active=1 WHERE id={rid}")
+        _,_,r=draft(uid);assert '109,900' not in body(r),r
+        assert sql(f"SELECT COUNT(*) FROM discount_redemptions WHERE discount_id={rid} AND award_active_key IS NOT NULL")=='1'
+        sql(f"UPDATE discounts SET is_active=0 WHERE id={rid}")
+        cases.append('topup_candidate_once_release_retry_earn_and_replay')
 
         # One more-than-page historical list exercises native paging, archived
         # search by numeric ID, and report Back from the selected list cursor.

@@ -32,6 +32,46 @@ and grace policy is unchanged. A threshold exceeding the renewed entitlement
 can make a later cycle due again. Unverified observations or malformed
 explicit settings do not authorize a new command.
 
+## Continuous per-subscription consent evidence
+
+The existing on/off setting remains the scheduling authority. Native
+customer/admin enable transitions record the actual UTC epoch-microsecond
+start of the uninterrupted local opt-in. Explicit disable, low-wallet
+refusal, refunded automatic renewal, deletion fences and plan transitions
+that clear consent also clear the start evidence atomically. A renewal or
+compatible change that retains consent does not restart the interval.
+The adjacent upgrade records a conservative observation baseline for
+already enabled active references, not an invented original enable date.
+A requested earlier interval remains unknown unless the start is known.
+The fact refers to the current owned reference; verified Native incarnation
+is a separate requirement for a same-subscription incentive. The global
+renewal switch, actual successful cycles and Wallet funding remain
+separate facts. No change to the existing auto-renew thresholds or
+ordinary renewal availability. Direct out-of-product edits to consent
+state are not supported evidence of uninterrupted consent.
+
+## Exact subscription entitlement evidence
+
+The existing lifecycle owner also provides a read-only projection of current
+entitlement from an authenticated, identity-pinned Native observation.
+Numeric expiry and quota boundaries are shared with ordinary scheduling.
+Current finite remaining seconds and bytes, unlimited flags and the exact
+remaining-volume fraction are separate facts. Unverified, disabled or
+on-hold observations cannot establish a positive before-end fact. An
+expired/limited status inconsistent with positive boundaries does not prove
+that the subject is still before end. Percentage comparisons use exact
+integer arithmetic; unlimited and unknown dimensions have no percentage.
+Time percentage uses the actual current finite cycle only. PasarGuard
+reconstructs it from the original verified purchase or replacement renewal
+and a contiguous chain of verified time extensions for that same owner,
+reference and Native incarnation. The original request, effect, mutation
+and result bindings must agree with the authenticated current expiry.
+An extension after expiry starts a new cycle. A missing original,
+management-mutation boundary, changed identity, or unmatched external
+expiry leaves the denominator unknown. Neither today's plan nor account
+age establishes a denominator. The projection does not authorize a
+renewal or change ordinary eligibility or scheduling.
+
 ## Funding and execution
 
 Under the original physical account lease, revalidate owner, order, current
@@ -89,3 +129,24 @@ admission, same-account aliases, one debit, low-wallet notice, original
 absolute target and retry, lost acknowledgements, local completion, durable
 delivery/report, and automatic-renewal refund/re-enable. Source CI does not
 establish real installed provider, payment, scheduler or Telegram acceptance.
+
+### Original renewal subject evidence
+
+Manual Wallet/receipt admission and automatic renewal share the provider's
+identity-pinned observation capability and physical session lease. First
+manual admission attempts an optional read before starting the financial
+transaction; existing issued/funded originals do not re-observe.
+Interactive quote selection and explicit coupon application request Native
+facts only when the relevant authored condition needs them. Local-only
+consent conditions need no provider request. Managed add-ons capture
+subject evidence when the selected offer requires it. Under the
+owner/order locks the proof must still match the same reference, Native
+incarnation, target and session lease. The original quote seals the
+normalized observation, proven cycle, UTC observation/admission instants
+and local continuous-consent evidence. A read failure or changed subject
+leaves optional evidence unknown without introducing a new ordinary
+checkout restriction. If the selected benefit is no longer justified,
+unissued terms require a fresh customer quote rather than silent
+repricing. A full-success history reader uses the original sealed
+observation and only exposes it as a successful fact after local finality.
+No plan-derived duration ratio or retrospective measurement is inferred.

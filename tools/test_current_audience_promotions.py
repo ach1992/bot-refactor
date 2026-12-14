@@ -31,6 +31,9 @@ require_once $root.'/src/Customers/Segments.php';
 require_once $root.'/src/Finance/Discounts.php';
 require_once $root.'/src/Broadcast/Storage.php';
 $x=json_decode($argv[4],true,512,JSON_THROW_ON_ERROR);
+if (isset($x['collation'])) {
+    $stmt=$db->prepare('SET collation_connection=?');$stmt->bind_param('s',$x['collation']);$stmt->execute();$stmt->close();
+}
 $now=$x['now'];
 if ($x['op']==='sets') {
     $result=[];
@@ -85,6 +88,58 @@ if ($x['op']==='sets') {
         }
         $result[]=array_map(static fn($uid)=>$facts[$uid],$x['users']);
     }
+} elseif ($x['op']==='history_values') {
+    $result=[];
+    foreach ($x['definitions'] as $definition) {
+        $values=achbotAudienceActivityValues($db,$definition,$now,$x['users'],false);
+        foreach ($x['users'] as $uid) {
+            $db->begin_transaction();
+            try {
+                $db->query('SELECT id FROM users WHERE userid='.(int)$uid.' FOR UPDATE');
+                $actual=achbotAudienceActivityValues($db,$definition,$now,[$uid],true);
+                if ($actual[$uid]!==$values[$uid]) throw new RuntimeException('history_exact_locked_mismatch');
+            } finally {$db->rollback();}
+        }
+        $result[]=array_map(static fn($uid)=>$values[$uid],$x['users']);
+    }
+} elseif ($x['op']==='lifecycle_editor') {
+    require_once $root.'/src/Finance/PromotionGuidedEditor.php';
+    if (!in_array('service_lifecycle',achbotPromoGuideMetricCategories()['activity'][1],true))
+        throw new RuntimeException('lifecycle_metric_not_discoverable');
+    $f=achbotRichConditionStart('service_lifecycle');
+    $controls=static function() use($db,&$f,$now):array {
+        return array_column(achbotRichConditionView($db,$f,$now)[2],1);
+    };
+    $act=static function(string $a,string $expected='stay')use($db,&$f,$now,$controls):void {
+        if (!in_array($a,$controls(),true)||achbotRichConditionAction($db,$f,$a,$now)!==$expected)
+            throw new RuntimeException('lifecycle_editor_action_'.$a);
+    };
+    $act('rich_basis');$act('rich_pick_event');
+    $act('rich_status');$act('rich_pick_refunded');
+    $act('rich_routes');$act('rich_pick_buy');$act('rich_pick_renew');$act('rich_done');
+    $act('rich_operator');$act('rich_pick_at_least');$act('rich_value');
+    achbotRichConditionInput($f,'2',$now);
+    $act('rich_period');$act('rich_rolling');achbotRichConditionInput($f,'7d',$now);
+    $act('rich_confirm','commit');
+    $event=achbotRichConditionResult($f);
+    $act('rich_basis');$act('rich_pick_current');
+    if (array_intersect(['rich_period','rich_confirm'],$controls()))
+        throw new RuntimeException('lifecycle_current_inherited_event');
+    $act('rich_status');$act('rich_pick_partial_retained');$act('rich_value');
+    achbotRichConditionInput($f,'1',$now);$act('rich_confirm','commit');
+    $current=achbotRichConditionResult($f);
+    if (!in_array('payment_lifecycle',achbotPromoGuideMetricCategories()['activity'][1],true))
+        throw new RuntimeException('payment_lifecycle_metric_not_discoverable');
+    $f=achbotRichConditionStart('payment_lifecycle');
+    $act('rich_basis');$act('rich_pick_event');$act('rich_status');$act('rich_pick_credited');
+    $act('rich_routes');$act('rich_pick_topup');$act('rich_done');
+    $act('rich_payment_methods');$act('rich_payment_toggle_manual_usdt');$act('rich_done');
+    $act('rich_payment_networks');$act('rich_payment_toggle_trc20');$act('rich_done');
+    $act('rich_operator');$act('rich_pick_at_least');$act('rich_value');
+    achbotRichConditionInput($f,'1',$now);
+    $act('rich_period');$act('rich_rolling');achbotRichConditionInput($f,'7d',$now);
+    $act('rich_confirm','commit');
+    $result=[$event,$current,achbotRichConditionResult($f)];
 } elseif ($x['op']==='roundtrip') {
     require_once $root.'/src/Finance/PromotionEditor.php';
     $result=[];
@@ -271,6 +326,17 @@ if ($x['op']==='sets') {
         try {$result[]=achbotPromotionBenefits($case[0],$case[1],$case[2]*86400,$case[3]*1073741824);}
         catch (DomainException|InvalidArgumentException $e) {$result[]=$e->getMessage();}
     }
+} elseif ($x['op']==='benefit_patterns') {
+    require_once $root.'/src/Finance/PromotionEditor.php';
+    $result=[];
+    foreach ($x['cases'] as [$mode,$pattern,$base,$cap]) {
+        try {
+            $terms=['mode'=>$mode,'config'=>['routes'=>['standard'],'benefit_pattern'=>$pattern],'max'=>$cap];
+            $selected=achbotBenefitPatternResolve($terms,$base);
+            $result[]=['selected'=>$selected,'money'=>achbotBenefitPatternMoney($terms,$selected)];
+        } catch (DomainException|InvalidArgumentException $e) {$result[]=$e->getMessage();}
+    }
+    $result[]=achbotBenefitPatternThresholdLabel(PHP_INT_MAX,'quantity');
 } elseif ($x['op']==='routes') {
     $result=[];
     foreach ($x['cases'] as $case) {
@@ -287,6 +353,159 @@ echo json_encode($result,JSON_THROW_ON_ERROR);
 
 def activity(metrics,measure,operator,value,**kw):
     return dict(kind='activity',metrics=metrics,measure=measure,operator=operator,value=value,**kw)
+
+def verify_full_success_activity(run,sql,now,day):
+    """Independently authored original rows, including unknowns and a
+    partial refund. The Native lifecycle suite separately proves real writes."""
+    users=list(range(21001,21007))
+    owner_list=','.join(map(str,users))
+    sql("INSERT INTO users(userid,name,username,date) VALUES "+','.join(
+        f"({uid},'Verified service fixture','','{now-100*day}')" for uid in users))
+    def original(uid,kind,route,price,qty=1,days=1,stage='completed',old=False,partial=False,bad=None,plan=11):
+        ref=f'full-fixture-{uid}-{kind}-{route}-{stage}-{bad or "valid"}-{days}-{int(old)}-{int(partial)}'
+        owner=int(sql(f'SELECT id FROM users WHERE userid={uid}'))
+        request=dict(kind=kind,price=price,quantity=qty,server_id=2,plan_id=plan,order_id=0 if kind=='BUY' else 987)
+        quote=dict(request=request,target=dict(provider='fixture',physical='fixture-physical'))
+        payload=json.dumps(quote,separators=(',',':'))
+        digest=hashlib.sha256(payload.encode()).hexdigest() if bad!='hash' else '0'*64
+        sql(f"""INSERT INTO service_operations(command_kind,command_ref,user_row_id,userid,kind,quote_payload,quote_sha256,price_toman,stage,created_at,updated_at)
+            VALUES ('{route}','{ref}',{owner},{uid},'{kind}',UNHEX('{payload.encode().hex()}'),'{digest}',{price},'awaiting_funds',
+            DATE_ADD('1970-01-01 00:00:00',INTERVAL {now-100*day} SECOND),NOW(6))""")
+        op=int(sql(f"SELECT id FROM service_operations WHERE command_ref='{ref}'"))
+        debit='NULL';refund='NULL'
+        if price:
+            delta=price if bad!='debit' else price+1
+            sql(f"""INSERT INTO wallet_entries(source_kind,source_ref,leg,user_row_id,userid,delta_toman,balance_before,balance_after,actor_userid,created_at)
+                VALUES ('service_debit','{op}',0,{owner},{uid},-{delta},{delta},0,0,NOW(6))""")
+            debit=sql(f"SELECT id FROM wallet_entries WHERE source_kind='service_debit' AND source_ref='{op}'")
+        if partial:
+            sql(f"""INSERT INTO wallet_entries(source_kind,source_ref,leg,user_row_id,userid,delta_toman,balance_before,balance_after,actor_userid,created_at)
+                VALUES ('service_refund','{op}',0,{owner},{uid},50,0,50,9001,NOW(6))""")
+            refund=sql(f"SELECT id FROM wallet_entries WHERE source_kind='service_refund' AND source_ref='{op}'")
+        at='NULL' if old or partial or stage!='completed' else str((now-days*day)*1000000+987654)
+        resolution=f",resolution_kind='refunded',resolved_by=9001,resolved_at=NOW(6),refund_entry_id={refund},cancelled_count=1" if partial else ''
+        sql(f"UPDATE service_operations SET stage='{stage}',debit_entry_id={debit},reserved_count={qty if kind=='BUY' and stage!='cancelled' else 0},successful_at_us={at}{resolution} WHERE id={op}")
+        return op
+    try:
+        buy=original(users[0],'BUY','checkout',300,qty=3,days=10)
+        original(users[0],'RENEW','checkout',90,days=5)
+        original(users[0],'RENEW','automatic_renewal',0,days=2)
+        original(users[0],'ADD_VOLUME','checkout',40)
+        original(users[0],'ADD_TIME','checkout',0)
+        original(users[0],'BUY','checkout',100,qty=2,days=4,partial=True)
+        original(users[0],'BUY','checkout',0,stage='funded')
+        original(users[0],'BUY','checkout',0,stage='cancelled')
+        original(users[1],'RENEW','checkout',50,old=True)
+        original(users[3],'BUY','checkout',100,bad='hash')
+        original(users[4],'BUY','checkout',100,bad='debit')
+        sql(f"""INSERT INTO pays(hash_id,user_id,type,price,request_date,state,plan_id,server_id,agent_count,checkout_operation_id) VALUES
+            ('full-original-linked',{users[0]},'BUY_SUB',300,{now-100*day},'paid_with_wallet',11,2,3,{buy}),
+            ('full-unbound-legacy',{users[2]},'BUY_SUB',300,{now-20*day},'paid',11,2,1,NULL),
+            ('full-unbound-renew',{users[2]},'RENEW_ACCOUNT',100,{now-20*day},'paid',11,2,1,NULL)""")
+        all_types=['success_buy','success_manual_renew','success_auto_renew','success_volume','success_time']
+        renew=['success_manual_renew','success_auto_renew']
+        recent=dict(kind='rolling',seconds=7*day)
+        def act(metrics,measure,value,op='exactly',**extra):
+            return activity(metrics,measure,op,value,**extra)
+        cases=[
+            (act(all_types,'count',5),[True,False,None,None,None,False]),
+            (act(all_types,'count',1,op='at_least'),[True,True,None,None,None,False]),
+            (act(all_types,'sum',430),[True,False,None,None,None,False]),
+            (act(['success_buy'],'quantity',3),[True,False,None,None,None,False]),
+            (act(renew,'count',2),[True,False,None,False,False,False]),
+            (act(renew,'streak',2),[True,None,None,False,False,False]),
+            (act(['success_manual_renew'],'streak',1),[True,None,None,False,False,False]),
+            (act(['success_manual_renew'],'streak',0,break_metrics=['success_auto_renew']),[True,None,None,True,True,True]),
+            (act(['success_auto_renew'],'streak',1,break_metrics=['success_manual_renew']),[True,None,None,False,False,False]),
+            (act(renew,'streak',2,max_gap_seconds=3*day),[True,None,None,False,False,False]),
+            (act(renew,'streak',1,max_gap_seconds=3*day-1),[True,None,None,False,False,False]),
+            (act(renew,'streak',0,max_gap_seconds=day),[True,None,None,True,True,True]),
+            (act(renew,'streak',1,op='at_least',payment={'origins':['automatic']}),[True,None,None,False,False,False]),
+            (act(renew,'streak',1,payment={'origins':['automatic']}),[None,None,None,False,False,False]),
+            (act(renew,'count',2,calendar={'timezone':'UTC','start':0,'end':86400}),[True,None,None,False,False,False]),
+            (act(['success_manual_renew'],'count',1),[True,True,None,False,False,False]),
+            (act(['success_auto_renew'],'count',1),[True,False,None,False,False,False]),
+            (act(renew,'count',0,period=recent),[False,None,None,True,True,True]),
+            (act(renew,'last_time',now-2*day),[True,None,None,None,None,None]),
+            (act(all_types,'count',4,period=recent),[True,None,None,None,None,False]),
+            (act(['success_buy'],'count',1,scope={'servers':[2],'plans':[11],'categories':[5]}),[True,False,None,None,None,False]),
+            (act(['success_buy'],'count',0,scope={'plans':[12]}),[True,True,True,None,None,True]),
+            (act(['success_buy'],'count',1,period=dict(kind='absolute',**{'from':now-10*day,'to':now-10*day})),[True,False,None,None,None,False]),
+            (act(['success_buy'],'count',0,period=recent),[True,True,None,None,None,True]),
+            (dict(act(['success_buy'],'count',0),negated=True),[True,False,None,None,None,False]),
+        ]
+
+        def life(basis,status,value,**extra):
+            return dict(kind='service_lifecycle',basis=basis,status=status,operator='exactly',value=value,**extra)
+        cases += [
+            (life('current','completed',5),[True,False,None,None,None,False]),
+            (life('current','partial_retained',1),[True,False,None,None,None,False]),
+            (life('current','refunded',1),[True,False,None,None,None,False]),
+            (life('current','resolved',1),[True,False,None,None,None,False]),
+            (life('current','funded',1),[True,False,None,None,None,False]),
+            (life('event','funded',7),[True,False,None,None,None,False]),
+            (life('current','unresolved',1),[True,False,None,None,None,False]),
+            (life('current','cancelled',1),[True,False,None,None,None,False]),
+            (life('event','cancelled',0,period=recent),[None,True,None,None,None,True]),
+            (life('event','completed',4,period=recent),[True,None,None,None,None,False]),
+            (life('event','completed',1,routes=['auto_renew']),[True,False,None,False,False,False]),
+            (life('current','partial_retained',0,routes=['buy'],scope={'plans':[12]}),[True,True,True,None,None,True]),
+        ]
+        defs=[d for d,_ in cases];expected=[e for _,e in cases]
+        before=sql('CHECKSUM TABLE users,pays,wallet_entries,service_operations')
+        for collation in ('utf8mb4_general_ci','utf8mb4_unicode_ci','utf8mb4_bin'):
+            got=run('facts',definitions=defs,users=users,collation=collation)
+            assert got==expected,[(defs[i],v,expected[i]) for i,v in enumerate(got) if v!=expected[i]]
+        # Exact numeric values reuse the same original-event scanner and
+        # locks, not a guessed threshold or a second financial history.
+        # A true lower-bound comparison must not turn UNKNOWN into a tier.
+        values=[
+            (act(all_types,'count',1,op='at_least'),[5,1,None,None,None,0]),
+            (act(all_types,'sum',0),[430,50,None,None,None,0]),
+            (act(['success_buy'],'quantity',0),[3,0,None,None,None,0]),
+            (act(renew,'count',0),[2,1,None,0,0,0]),
+            (act(renew,'streak',0),[2,None,None,0,0,0]),
+            (act(renew,'streak',0,max_gap_seconds=day),[0,None,None,0,0,0]),
+            (act(['success_manual_renew'],'streak',0,break_metrics=['success_auto_renew']),[0,None,None,0,0,0]),
+            (act(renew,'streak',1,op='at_least',payment={'origins':['automatic']}),[None,None,None,0,0,0]),
+            (act(renew,'count',0,period=recent),[2,None,None,0,0,0]),
+            (act(['success_buy'],'count',0,scope={'plans':[12]}),[0,0,0,None,None,0]),
+        ]
+        for collation in ('utf8mb4_general_ci','utf8mb4_unicode_ci','utf8mb4_bin'):
+            got=run('history_values',definitions=[d for d,_ in values],users=users,collation=collation)
+            assert got==[e for _,e in values],[(values[i],v) for i,v in enumerate(got) if v!=values[i][1]]
+        # The old history and new outcome can be independently composed,
+        # not double-counted within one measure.
+        assert run('invalid',definitions=[
+            act(['buy','success_buy'],'count',1),
+            act(['renew','success_auto_renew'],'count',1),
+            act(['renew','success_manual_renew'],'count',1),
+            act(['success_auto_renew'],'quantity',1),
+            act(['success_buy','credited_topup'],'sum',1),
+            act(['renew'],'streak',1),
+            act(renew,'count',1,max_gap_seconds=day),
+            act(renew,'streak',1,max_gap_seconds=0),
+            life('current','funded',1,period=recent),
+            life('event','dispatching',1),
+            life('current','funded',1,routes=['unsupported']),
+            life('event','completed',1,routes=['renew','renew']),
+            act(renew,'count',1,break_metrics=['success_volume']),
+            act(renew,'streak',1,break_metrics=['success_manual_renew']),
+            act(renew,'streak',1,break_metrics=['renew']),
+            act(['credited_topup'],'streak',1,break_metrics=['success_auto_renew']),
+            act(renew,'count',1,calendar={'timezone':'not/a-zone'}),
+            act(renew,'count',1,calendar={'timezone':'UTC','start':3600,'end':3600}),
+            act(renew,'count',1,calendar={'timezone':'UTC','weekdays':[1,1]})
+        ])==[True]*19
+        assert sql('CHECKSUM TABLE users,pays,wallet_entries,service_operations')==before
+        # A resolution's retained shape and its exact refund actor are
+        # both original evidence, not merely a terminal-looking stage.
+        sql(f"UPDATE wallet_entries SET actor_userid=9002 WHERE userid={users[0]} AND source_kind='service_refund'")
+        assert run('facts',definitions=[life('current','partial_retained',1)],users=users)[0][0] is None
+        sql(f"UPDATE wallet_entries SET actor_userid=9001 WHERE userid={users[0]} AND source_kind='service_refund'")
+        assert sql('CHECKSUM TABLE users,pays,wallet_entries,service_operations')==before
+    finally:
+        sql(f"DELETE FROM pays WHERE user_id IN ({owner_list}); DELETE FROM service_operations WHERE userid IN ({owner_list}); DELETE FROM wallet_entries WHERE userid IN ({owner_list}); DELETE FROM users WHERE userid IN ({owner_list})")
 
 def measure_history_scale(run,sql,now,day,fixture_rows):
     def h(metric,op,count,days=0):
@@ -329,6 +548,7 @@ def measure_delivery_scale(run,sql,now,fixture_rows):
     # Reuse the multi-page customer population from the history fixture.
     # Complete original jobs, retained recipient, advertising and legacy
     # ACK evidence, unknown delivery, and incomplete compacted history.
+    # Recipient journals store UTC DATETIME; legacy bc_messages uses session time.
     first=60000;last=64199;ids=list(range(50000,50128));compacted=50128
     before=fixture_rows()
     sql("INSERT INTO send_list(id,type,title,state,audience_frozen_at,audience_snapshot,confirmed_by) VALUES "+",".join(
@@ -336,7 +556,7 @@ def measure_delivery_scale(run,sql,now,fixture_rows):
     for bid in ids[:12]:
         if bid%3==0:
             sql(f"""INSERT INTO broadcast_recipients(broadcast_id,user_row_id,userid,delivery_state,attempted_at,resolved_at)
-                SELECT {bid},id,userid,'acknowledged',FROM_UNIXTIME({now-3600}),FROM_UNIXTIME({now-3500})
+                SELECT {bid},id,userid,'acknowledged',DATE_ADD('1970-01-01 00:00:00',INTERVAL {now-3600} SECOND),DATE_ADD('1970-01-01 00:00:00',INTERVAL {now-3500} SECOND)
                 FROM users WHERE userid BETWEEN {first} AND {last} AND MOD(userid,3)=0""")
         elif bid%3==1:
             sql(f"""INSERT INTO broadcast_ad_entries(broadcast_id,user_row_id,userid,token_sha256,ack_at,track_until)
@@ -347,7 +567,7 @@ def measure_delivery_scale(run,sql,now,fixture_rows):
                 SELECT {bid},userid,id,FROM_UNIXTIME({now-3500})
                 FROM users WHERE userid BETWEEN {first} AND {last} AND MOD(userid,3)=0""")
     sql(f"""INSERT INTO broadcast_recipients(broadcast_id,user_row_id,userid,delivery_state,attempted_at,resolved_at)
-        SELECT {ids[12]},id,userid,'unknown',FROM_UNIXTIME({now-3600}),FROM_UNIXTIME({now-3500})
+        SELECT {ids[12]},id,userid,'unknown',DATE_ADD('1970-01-01 00:00:00',INTERVAL {now-3600} SECOND),DATE_ADD('1970-01-01 00:00:00',INTERVAL {now-3500} SECOND)
         FROM users WHERE userid BETWEEN {first} AND {last} AND MOD(userid,3)=2;
         INSERT INTO bc_messages(broadcast_id,userid,message_id,sent_at)
         SELECT {compacted},userid,id,FROM_UNIXTIME({now-3500}) FROM users
@@ -378,14 +598,15 @@ def measure_journal_scale(run,sql,now):
     tables=('discounts','discount_redemptions','service_operations','orders_list')
     def counts():return [sql(f'SELECT COUNT(*) FROM {table}') for table in tables]
     before=counts()
-    payload='{"request":{"order_id":0,"server_id":2,"plan_id":11,"quantity":1,"kind":"BUY","price":0}}'
+    payload='{"request":{"order_id":0,"server_id":2,"plan_id":11,"quantity":1,"kind":"BUY","price":0},"target":{"provider":"fixture","physical":"scale-account"}}'
     sql(f"""INSERT INTO discounts(id,hash_id,type,amount,expire_date,expire_count,used_by)
         VALUES ({rule},'scale-journal','percent',5,0,-1,'[60000,60001,60001]'),
         ({rule+1},'scale-malformed','percent',5,0,-1,'{{"unexpected":1}}');
-        INSERT INTO service_operations(command_kind,command_ref,user_row_id,userid,kind,quote_payload,quote_sha256,price_toman,stage,created_at,updated_at)
+        INSERT INTO service_operations(command_kind,command_ref,user_row_id,userid,kind,quote_payload,quote_sha256,price_toman,stage,created_at,updated_at,reserved_count,successful_at_us)
         SELECT 'checkout',CONCAT('scale-journal-',p.id),u.id,u.userid,'BUY','{payload}',SHA2('{payload}',256),0,
             CASE MOD(u.userid,4) WHEN 2 THEN 'funded' WHEN 3 THEN 'cancelled' ELSE 'completed' END,
-            FROM_UNIXTIME({now-86400}),FROM_UNIXTIME({now-3600})
+            FROM_UNIXTIME({now-86400}),FROM_UNIXTIME({now-3600}),1,
+            IF(MOD(u.userid,4)=0,{(now-3600)*1000000},NULL)
         FROM pays p JOIN users u ON u.userid=p.user_id WHERE p.user_id BETWEEN {first} AND {last};
         INSERT INTO discount_redemptions(discount_id,service_operation_id,userid,state,held_at,consumed_at,released_at,restored_at,terminal_reason)
         SELECT {rule},id,userid,CASE MOD(userid,4) WHEN 0 THEN 'consumed' WHEN 1 THEN 'restored' WHEN 2 THEN 'held' ELSE 'released' END,
@@ -399,7 +620,9 @@ def measure_journal_scale(run,sql,now):
     def usage(status,**kw):return dict(kind='promotion_use',rules=[rule],status=status,operator='at_least',value=12,**kw)
     definitions=[usage('consumed'),dict(usage('ever_consumed'),rules=[rule,rule+1,rule+2]),
         usage('restored'),dict(usage('ever_consumed',period={'kind':'rolling','seconds':172800}),operator='exactly'),
-        dict(kind='subscription_count',status='valid',operator='at_least',value=12)]
+        dict(kind='subscription_count',status='valid',operator='at_least',value=12),
+        dict(kind='activity',metrics=['success_buy'],measure='count',operator='at_least',value=12,
+             period={'kind':'rolling','seconds':7200})]
     seeded=counts()
     measured=[run('measure',first=first,last=last,definitions=[d])[0] for d in definitions]
     for i,observation in enumerate(measured):
@@ -409,7 +632,8 @@ def measure_journal_scale(run,sql,now):
             elif i==1:state='true' if uid%4 in (0,1) else 'unknown'
             elif i==2:state='true' if uid%4==1 else 'false'
             elif i==3:state='unknown' if uid in (60000,60001) else ('true' if uid%4 in (0,1) else 'false')
-            else:state='true' if uid%3==0 else 'false'
+            elif i==4:state='true' if uid%3==0 else 'false'
+            else:state='true' if uid%4==0 else 'unknown'
             expected[state]+=1;digest.update(f"{uid}:{state}\n".encode())
         assert observation['counts']==expected and observation['digest']==digest.hexdigest() and observation['pages']==2,observation
     assert counts()==seeded
@@ -597,6 +821,25 @@ def main():
             activity(['buy'],'count','at_least',1,period={'kind':'rolling','seconds':0})
         ])==[True]*6
         cases.append('advanced_activity_measures_and_negation_match_set_and_locked_individual')
+        verify_full_success_activity(run,sql,now,day)
+        cases.append('full_success_history_original_routes_scope_time_net_quantity_and_unknown')
+        assert run('lifecycle_editor')==[
+            dict(kind='service_lifecycle',basis='event',status='refunded',routes=['buy','renew'],
+                 operator='at_least',value=2,period=dict(kind='rolling',seconds=7*day)),
+            dict(kind='service_lifecycle',basis='current',status='partial_retained',routes=['buy','renew'],
+                 operator='at_least',value=1),
+            dict(kind='payment_lifecycle',basis='event',status='credited',routes=['topup'],
+                 payment=dict(methods=['manual_usdt'],networks=['TRC20']),operator='at_least',value=1,
+                 period=dict(kind='rolling',seconds=7*day)),
+        ]
+        cases.append('service_lifecycle_current_event_resolution_and_editor')
+        assert run('invalid',definitions=[
+            dict(kind='payment_lifecycle',basis='current',status='credited',operator='at_least',value=1,period=rolling),
+            dict(kind='payment_lifecycle',basis='event',status='receipt_review',operator='at_least',value=1),
+            dict(kind='payment_lifecycle',basis='event',status='credited',operator='at_least',value=1,payment=dict(origins=['wallet'])),
+            dict(kind='payment_lifecycle',basis='event',status='credited',operator='at_least',value=1,routes=['auto_renew'])
+        ])==[True]*4
+        cases.append('payment_lifecycle_typed_editor_and_invalid_boundary')
         sql(f"""INSERT INTO discounts(id,hash_id,type,amount,expire_date,expire_count,used_by,title) VALUES
           (101,'old-history','percent',5,{now+day},10,'[1001,"1001",2001]','Old'),
           (102,'bad-history','percent',5,{now+day},10,'{{"unexpected":1}}','Invalid');
@@ -605,7 +848,7 @@ def main():
           (102,'text','Compacted',3,FROM_UNIXTIME({now-day}),'{{"kind":"everyone"}}',9001);
           INSERT INTO broadcast_recipients(broadcast_id,user_row_id,userid,delivery_state,attempted_at,resolved_at)
           SELECT 101,id,userid,CASE WHEN userid=1001 THEN 'acknowledged' ELSE 'unknown' END,
-            FROM_UNIXTIME({now-3600}),FROM_UNIXTIME({now-3500}) FROM users WHERE userid IN (1001,2001);
+            DATE_ADD('1970-01-01 00:00:00',INTERVAL {now-3600} SECOND),DATE_ADD('1970-01-01 00:00:00',INTERVAL {now-3500} SECOND) FROM users WHERE userid IN (1001,2001);
           INSERT INTO bc_messages(broadcast_id,userid,message_id,sent_at) VALUES
           (102,1001,101,FROM_UNIXTIME({now-3500}));
           UPDATE send_list SET history_summary='{{"total":2,"counts":{{"pending":0,"sending":0,"deferred":0,"acknowledged":2,"rejected":0,"unknown":0,"skipped":0,"cancelled":0}}}}' WHERE id=102;
@@ -614,7 +857,7 @@ def main():
           (104,'text','Historical ACK',3,FROM_UNIXTIME({now-day}),'{{"kind":"everyone"}}',9001),
           (105,'text','Complete summary',3,FROM_UNIXTIME({now-day}),'{{"kind":"everyone"}}',9001);
           INSERT INTO broadcast_recipients(broadcast_id,user_row_id,userid,delivery_state,attempted_at,resolved_at)
-          SELECT 103,id,userid,'unknown',FROM_UNIXTIME({now-3600}),FROM_UNIXTIME({now-3500}) FROM users WHERE userid=1001;
+          SELECT 103,id,userid,'unknown',DATE_ADD('1970-01-01 00:00:00',INTERVAL {now-3600} SECOND),DATE_ADD('1970-01-01 00:00:00',INTERVAL {now-3500} SECOND) FROM users WHERE userid=1001;
           INSERT INTO broadcast_ad_entries(broadcast_id,user_row_id,userid,token_sha256,ack_at,track_until)
           SELECT 103,id,userid,SHA2(CONCAT('conflict:',userid),256),{now-3500},{now}
           FROM users WHERE userid=1001;
@@ -627,7 +870,7 @@ def main():
           INSERT INTO bc_messages(broadcast_id,userid,message_id,sent_at) VALUES
           (104,1001,104,FROM_UNIXTIME({now-3500}));
           INSERT INTO broadcast_recipients(broadcast_id,user_row_id,userid,delivery_state,attempted_at,resolved_at)
-          SELECT 105,id,userid,'acknowledged',FROM_UNIXTIME({now-3600}),FROM_UNIXTIME({now-3500})
+          SELECT 105,id,userid,'acknowledged',DATE_ADD('1970-01-01 00:00:00',INTERVAL {now-3600} SECOND),DATE_ADD('1970-01-01 00:00:00',INTERVAL {now-3500} SECOND)
           FROM users WHERE userid=2002;
           UPDATE send_list SET history_summary='{{"total":1,"counts":{{"pending":0,"sending":0,"deferred":0,"acknowledged":1,"rejected":0,"unknown":0,"skipped":0,"cancelled":0}}}}' WHERE id=105;""")
         hist=[
@@ -836,6 +1079,40 @@ def main():
             {'price':80,'days':'s:129600','volume':'b:1598029824','saving':20,'bonus_days':1,'bonus_volume':1},
             {'price':100,'days':'s:43200','volume':'b:524288000','saving':0,'bonus_days':0,'bonus_volume':0},
             {'price':100,'days':'s:129600','volume':'b:1598029824','saving':0,'bonus_days':1,'bonus_volume':1}],subunits
+        # The typed pattern uses exact native units and one highest row,
+        # never a rounded display value or an accumulation of prior effects.
+        first={'money':{'type':'amount','amount':10}}
+        second={'money':{'type':'percent','amount':20,'cap':30}}
+        def pattern(metric,low,high,maximum=None):
+            p={'kind':'tiers','metric':metric,'tiers':[{'threshold':low,'effects':first},{'threshold':high,'effects':second}]}
+            if maximum is not None: p['maximum']=maximum
+            return p
+        def chosen(metric,value,threshold,effects,cap):
+            m=dict(effects['money'])
+            m['cap']=cap
+            return {'selected':{'metric':metric,'value':value,'threshold':threshold,'effects':effects},'money':m}
+        q=pattern('quantity',2,5,8)
+        d=pattern('days',43200,86400)
+        v=pattern('volume',524288000,1073741824)
+        unknown={'selected':None,'money':None}
+        assert run('benefit_patterns',cases=[
+            ['campaign',q,{'quantity':1},0],['campaign',q,{'quantity':2},0],
+            ['campaign',q,{'quantity':5},25],['campaign',q,{'quantity':8},0],
+            ['campaign',q,{'quantity':9},0],['campaign',q,{},0],
+            ['coupon',d,{'days':'s:43199'},0],['coupon',d,{'days':'s:43200'},0],
+            ['campaign',d,{'days':1},0],['campaign',v,{'volume':'b:524287999'},0],
+            ['campaign',v,{'volume':'b:524288000'},0],['campaign',v,{'volume':1},0],
+            ['campaign',pattern('quantity',2,2),{'quantity':2},0],
+            ['campaign',pattern('price',2,5,4),{'price':5},0],
+            ['topup',q,{'quantity':5},0],
+        ])==[unknown,chosen('quantity',2,2,first,0),
+            chosen('quantity',5,5,second,25),chosen('quantity',8,5,second,30),unknown,unknown,
+            unknown,chosen('days',43200,43200,first,0),chosen('days',86400,86400,second,30),
+            unknown,chosen('volume',524288000,524288000,first,0),
+            chosen('volume',1073741824,1073741824,second,30),
+            'benefit_pattern_threshold_order','benefit_pattern_maximum_below_tier',
+            'benefit_pattern_shape','9,223,372,036,854,775,807']
+        cases.append('current_transaction_tier_native_metric_boundaries_and_exact_labels')
         cases.append('subunit_base_preserves_existing_whole_bonus_rounding')
         cases.append('fixed_cross_addon_arithmetic_without_ratio_on_absent_dimension')
         cases.extend(['combined_money_volume_days_exact_and_per_item','explicit_caps_zero_unlimited_and_real_native_bound',

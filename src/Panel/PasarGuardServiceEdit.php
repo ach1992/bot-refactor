@@ -11,16 +11,25 @@ function achbotPgServiceAccountLock(mysqli $db,int $orderId): string {
 }
 
 /** Fresh identity-pinned observation for a scheduled renewal, outside the
- * monetary transaction, while the physical session lease is held. */
-function achbotPgServiceAutoObserve(mysqli $db,int $orderId): array {
-    require_once __DIR__.'/ServiceLifecycle.php';
+ * monetary transaction, while the physical session lease is held.
+ * Recheck the owner and actual lease before making the authenticated read. */
+function achbotPgServiceSubjectObserve(mysqli $db,int $orderId,int $uid): array {
+    require_once __DIR__.'/../Services/SubjectFacts.php';
     $ctx=achbotPgOrderContext($db,$orderId,false,true);
+    if ((int)$ctx['order']['userid']!==$uid || (int)$ctx['order']['status']!==1 ||
+        !achbotServiceSubjectOwnsLease($db,achbotPhysicalSessionLockName($db,achbotPhysicalJournalKey((int)$ctx['account']['id']))))
+        return ['success'=>false,'reason'=>'service_subject_changed'];
     if ($ctx['account']['state']!=='linked')
         return ['success'=>false,'reason'=>'service_edit_account_busy'];
     $r=achbotPgServiceEditRead($ctx,['request'=>['remark'=>$ctx['order']['remark']]]);
     if (!$r['success']) return $r;
+    require_once __DIR__.'/PasarGuardSubjectCycle.php';
+    $observed=achbotServiceSubjectClock($db);
+    $observation=achbotServiceObservation((object)$r['user'],$ctx['order']['remark']);
     return ['success'=>true,'target'=>achbotPgServiceOrderTarget($ctx),
-        'observation'=>achbotServiceObservation((object)$r['user'],$ctx['order']['remark']),
+        'reference'=>achbotServiceSubjectReference($ctx['order']),'observed_at_us'=>$observed,
+        'observation'=>$observation,
+        'cycle'=>achbotPgServiceSubjectCycle($db,$ctx,$observation,intdiv($observed,1000000)),
         'native'=>array_intersect_key($r['user'],array_flip(['data_limit','expire','group_ids','status']))];
 }
 

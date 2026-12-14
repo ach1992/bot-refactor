@@ -42,7 +42,7 @@ function achbotCreditMethodRegistry(): array {
         'manual_trx'=>$manual+['manual_configuration'=>'achbotManualTrxOptions','label'=>static fn()=>achbotMessage('manual_payment.receipt_helpers.manual_label.text.ea9faa7b63'),
             'checkout'=>['policy_since'=>1,'policy_default'=>'everyone','admin_order'=>70,'menu_order'=>31,'flags'=>['default'=>'manualUsdtState'],'group'=>'crypto',
                 'choices'=>['t'=>achbotCheckoutChoiceMeta('TRON',static fn()=>achbotMessage('manual_payment.receipt_helpers.manual_crypto_options.t_r_x__t_r_o_n.e3a2653517'),'mc_t_')]]],
-        'nowpayments'=>['label'=>static fn()=>achbotMessage('automatic_gateway_review.provider_nowpayments'),
+        'nowpayments'=>['incoming_network_unobserved'=>true,'label'=>static fn()=>achbotMessage('automatic_gateway_review.provider_nowpayments'),
             'checkout'=>['policy_since'=>1,'policy_default'=>'everyone','admin_order'=>10,'menu_order'=>40,'flags'=>['topup'=>'nowPaymentWallet','service'=>'nowPaymentOther'],'label'=>static fn()=>achbotMessage('payment.payment_lifecycle.pay_ux_audience_methods.n_o_w_payments.83db3cb125'),
                 'choices'=>['N'=>achbotCheckoutChoiceMeta(null,static fn()=>achbotMessage('legacy_buttons.now_payment_gateway'),null)]],
             'invoice'=>'achbotCreditValidateUsdInvoice','proofs'=>[

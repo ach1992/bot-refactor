@@ -100,7 +100,16 @@ function achbotGroupLeafLabel(array $node): string {
         $positive=$node;unset($positive['negated']);
         return achbotConditionTreeNegationSummary(achbotGroupLeafLabel($positive),$node);
     }
-    $kind=$node['kind'];if (achbotAudienceRichConditionKind($kind)) return achbotRichConditionLabel($node);
+    $kind=$node['kind'];
+    if ($kind==='stage_ack') return achbotMessage('payment.campaigns.stage_ack',['stage'=>$node['stage']]);
+    if ($kind==='campaign_unused') return achbotMessage('payment.campaigns.stage_unused');
+    if ($kind==='campaign_eligible') return achbotMessage('payment.campaigns.stage_eligible');
+    if ($kind==='stage_no_success') {
+        $labels=achbotPaymentHistoryLabels();
+        return achbotMessage('payment.campaigns.stage_no_success_label',['stage'=>$node['stage'],
+            'operations'=>implode(' / ',array_map(static fn($m)=>$labels[$m],$node['metrics']))]);
+    }
+    if (achbotAudienceRichConditionKind($kind)) return achbotRichConditionLabel($node);
     $metric=achbotPromoGuideMetricForNode($node);
     if ($kind==='trial_received') return achbotMessage('payment.customer_groups.trial_line');
     if ($kind==='abandoned_buy') return achbotMessage('payment.customer_groups.abandoned_line',['period'=>achbotGroupPeriodLabel($node)]);
@@ -162,8 +171,14 @@ function achbotGroupStoreTree(array &$e,array $node): void {
         else $e['draft']['definition']=$node;
     }
 }
+function achbotGroupValidateWorking(array $e,array $leaf,int $now): void {
+    if (isset($e['campaign_stage_parent'])) {
+        require_once __DIR__.'/../Broadcast/CampaignStages.php';
+        $deps=[];$refs=[];achbotCampaignStageCondition($GLOBALS['connection'],$leaf,$now,false,$deps,$refs);
+    } else achbotAudienceValidate($leaf,$now);
+}
 function achbotGroupCommitLeaf(array &$e,array $leaf,int $now): void {
-    achbotAudienceValidate($leaf,$now);
+    achbotGroupValidateWorking($e,$leaf,$now);
     $node=achbotGroupTree($e);$index=$e['form']['index']??null;
     if ($index!==null && isset($node['conditions'][$index]['negated']) && !isset($leaf['conditions']))
         $leaf['negated']=true;
@@ -224,6 +239,8 @@ function achbotGroupBackAction(array &$e): void {
             break;
         case 'condition': $e['screen']='tree';unset($e['form']);break;
         case 'remove': $e['screen']='condition';break;
+        case 'stage_success_metrics': $e['screen']='stage_ack_select';break;
+        case 'stage_ack_select': $e['screen']='metrics';break;
         case 'metrics': $e['screen']=achbotGroupFormOrigin($f);if ($f['index']===null) unset($e['form']);break;
         case 'customer_type':case 'finance':case 'activity': $e['screen']='metrics';break;
         case 'statuses': $e['screen']=!empty($f['direct'])?'condition':'metrics';break;
@@ -276,7 +293,7 @@ function achbotGroupWorkingAction(mysqli $db,array &$e,string $action,int $now):
         } elseif ($action==='negation' && $node['conditions']) {
             achbotGroupStoreTree($e,achbotConditionTreeToggleNegation($node));
         } elseif ($action==='group_confirm' && $e['stages']) {
-            achbotAudienceValidate($node,$now);$stage=achbotConditionTreeEndStage($e,'page');
+            achbotGroupValidateWorking($e,$node,$now);$stage=achbotConditionTreeEndStage($e,'page');
             $e['form']=['index'=>$stage['index']];achbotGroupCommitLeaf($e,$node,$now);
         } elseif (preg_match('/^condition_([0-9]+)$/D',$action,$m)) {
             $index=achbotPromotionInputInt($m[1]);$child=$node['conditions'][$index]??null;
@@ -315,8 +332,25 @@ function achbotGroupWorkingAction(mysqli $db,array &$e,string $action,int $now):
         $node=achbotConditionTreeRemoveChild(achbotGroupTree($e),$f['index']);achbotGroupStoreTree($e,$node);
         $e['page']=min($e['page'],intdiv(max(0,count($node['conditions'])-1),20)*20);
         $e['screen']='tree';unset($e['form']);
+    } elseif ($screen==='stage_ack_select' && isset($e['campaign_stage_parent'])) {
+        if (preg_match('/^stage_ack_page_([0-9]+)$/D',$action,$m)) $e['ack_page']=(int)$m[1];
+        elseif (preg_match('/^stage_ack_([0-9]+)$/D',$action,$m) && isset(($prior=achbotCampaignStagePrior($e))[(int)$m[1]])) {
+            $key=$prior[(int)$m[1]]['key'];
+            if (($e['stage_fact']??'stage_ack')==='stage_no_success') {
+                $f['stage_key']=$key;$f['metrics']=array_keys(achbotServiceHistoryTypes());$e['screen']='stage_success_metrics';
+            } else achbotGroupCommitLeaf($e,['kind'=>'stage_ack','stage'=>$key],$now);
+        }
+        else throw new DomainException('promotion_editor_stale');
+    } elseif ($screen==='stage_success_metrics' && isset($e['campaign_stage_parent'])) {
+        if (preg_match('/^stage_metric_(buy|renew|volume|time)$/D',$action,$m)) {
+            $f['metrics']=in_array($m[1],$f['metrics'],true)?array_values(array_diff($f['metrics'],[$m[1]])):[...$f['metrics'],$m[1]];
+        } elseif ($action==='stage_metrics_confirm' && $f['metrics'])
+            achbotGroupCommitLeaf($e,['kind'=>'stage_no_success','stage'=>$f['stage_key'],'metrics'=>$f['metrics']],$now);
+        else throw new DomainException('promotion_editor_stale');
     } elseif ($screen==='metrics') {
-        if (in_array($action,['customer_type','finance','activity'],true)) $e['screen']=$action;
+        if (isset($e['campaign_stage_parent']) && in_array($action,['stage_ack','stage_no_success'],true)) {$e['screen']='stage_ack_select';$e['ack_page']=0;$e['stage_fact']=$action;}
+        elseif (isset($e['campaign_stage_parent']) && in_array($action,['campaign_unused','campaign_eligible'],true)) achbotGroupCommitLeaf($e,['kind'=>$action],$now);
+        elseif (in_array($action,['customer_type','finance','activity'],true)) $e['screen']=$action;
         elseif (achbotAudienceRichConditionKind($action)&&$action!=='activity') {
             $f['rich']=achbotRichConditionStart($action);$f['rich_return']='metrics';$e['screen']='rich_fact';
         }
@@ -482,6 +516,7 @@ function achbotGroupMembersPage(mysqli $db,array $e,int $now): array {
 }
 function achbotGroupDraftType(array $d): string {
     $new=($d['id']??$d['subject_id']??null)===null;
+    if (($d['mode']??null)==='reward') return achbotMessage('payment.promotions.service_rewards');
     if (in_array($d['mode']??null,['gift','topup'],true)) return achbotMessage($new?'payment.promotions.wallet_draft_new':'payment.promotions.wallet_draft_edit');
     if (($d['mode']??null)==='coupon') return achbotMessage($new?'payment.coupons.draft_new':'payment.coupons.draft_edit');
     if (($d['mode']??null)==='broadcast') return achbotMessage($new?'broadcast.composer.draft_new':'broadcast.composer.draft_edit');
@@ -498,6 +533,7 @@ function achbotPromotionDraftsView(mysqli $db,int $actor,int $primary,string|arr
             'coupon'=>achbotMessage('payment.promotions.coupons'),
             'gift'=>achbotMessage('payment.promotions.wallet_gifts'),
             'topup'=>achbotMessage('payment.promotions.wallet_topups'),
+            'reward'=>achbotMessage('payment.promotions.service_rewards'),
             'segment'=>achbotMessage('payment.promotions.groups'),
             'broadcast'=>achbotMessage('broadcast.auto.ads')
         };
@@ -529,7 +565,7 @@ function achbotPromotionGeneralDraftPage(mysqli $db,int $actor,int $primary,?str
     return $page;
 }
 function achbotGroupDraftBrowse(?array $row=null,string $mode='segment'): array {
-    if (!in_array($mode,['segment','campaign','coupon','gift','topup','broadcast'],true)) throw new InvalidArgumentException('promotion_draft_identity');
+    if (!in_array($mode,['segment','campaign','coupon','gift','topup','reward','broadcast'],true)) throw new InvalidArgumentException('promotion_draft_identity');
     $e=['group_session'=>true,'draft_browse'=>true,'token'=>bin2hex(random_bytes(8)),'screen'=>$row?'draft_detail':'draft_list',
         'draft'=>['mode'=>$mode],'field'=>null,'query'=>'','after'=>null,'history'=>[]];
     if ($row!==null) {$e['selected_key']=$row['draft_key'];$e['selected_revision']=$row['revision'];}
@@ -562,6 +598,12 @@ function achbotGroupView(mysqli $db,array $e,int $actor,int $primary,int $now): 
         return achbotGroupViewText($title,$lines,$rows);
     }
     if ($screen==='home') {
+        if (isset($e['campaign_stage_parent'])) {
+            require_once __DIR__.'/../Broadcast/CampaignStageRoutes.php';
+            $add(achbotMessage('payment.customer_groups.conditions'),'conditions');
+            $add(achbotMessage('payment.campaigns.stage_apply_conditions'),'stage_conditions_apply');$rows[]=achbotGroupBack($e);
+            return achbotGroupRichView($e,[['heading'=>achbotMessage('payment.customer_groups.conditions'),'lines'=>achbotCampaignStageConditionLabel($d['definition'],$e['campaign_stage_parent']['campaign_parent']['draft']['stages']??[])]],$rows);
+        }
         $new=$d['id']===null;
         $add(achbotMessage('payment.customer_groups.name_change'),'name');$add(achbotMessage('payment.customer_groups.conditions'),'conditions');$add(achbotMessage('payment.customer_groups.check'),'check');
         $add(achbotMessage($new?'payment.customer_groups.create_preview':'payment.customer_groups.edit_preview'),'preview');
@@ -575,7 +617,7 @@ function achbotGroupView(mysqli $db,array $e,int $actor,int $primary,int $now): 
         $lines[]=$children?achbotConditionTreeNegationSummary(achbotPromoGuideGroupMeaning($node['kind']),$node):achbotMessage($nested?'payment.customer_groups.group_empty':'payment.customer_groups.empty_root');
         $offset=$e['page'];
         foreach (array_slice($children,$offset,20,true) as $i=>$child) {
-            $lines[]=\AchBot\Presentation\AdminRich\conditionPrefix(($i+1).'. ').achbotGroupLeafLabel($child);
+            $lines[]=\AchBot\Presentation\AdminRich\conditionPrefix(($i+1).'. ').(isset($e['campaign_stage_parent'])?implode(' / ',achbotCampaignStageConditionLabel($child,$e['campaign_stage_parent']['campaign_parent']['draft']['stages']??[])):achbotGroupLeafLabel($child));
             $add(achbotMessage('payment.customer_groups.condition_number',['number'=>$i+1]),'condition_'.$i);
         }
         if ($offset>0) $add(achbotMessage('payment.customer_groups.previous_page'),'treepage_'.max(0,$offset-20));
@@ -586,7 +628,7 @@ function achbotGroupView(mysqli $db,array $e,int $actor,int $primary,int $now): 
         if ($children) $add(achbotConditionTreeNegationLabel($node),'negation');
         if ($nested&&$children) $add(achbotMessage('payment.customer_groups.group_confirm'),'group_confirm');
     } elseif ($screen==='condition'||$screen==='remove') {
-        $leaf=$f['original'];$title=achbotMessage('payment.customer_groups.condition');$lines=achbotGroupTreeLines($leaf);
+        $leaf=$f['original'];$title=achbotMessage('payment.customer_groups.condition');$lines=isset($e['campaign_stage_parent'])?achbotCampaignStageConditionLabel($leaf,$e['campaign_stage_parent']['campaign_parent']['draft']['stages']??[]):achbotGroupTreeLines($leaf);
         if ($screen==='remove') {$lines[]=achbotMessage('payment.customer_groups.remove_confirm');$add(achbotMessage('payment.customer_groups.remove_confirm_button'),'confirm_remove');}
         else {
             $add(achbotMessage('payment.customer_groups.change_type'),'type');
@@ -605,8 +647,28 @@ function achbotGroupView(mysqli $db,array $e,int $actor,int $primary,int $now): 
             $add(achbotConditionTreeNegationLabel($leaf),'negation');
             $add(achbotMessage('payment.customer_groups.remove_condition'),'remove');
         }
+    } elseif ($screen==='stage_ack_select' && isset($e['campaign_stage_parent'])) {
+        $title=achbotMessage('payment.campaigns.stage_choose_prior');$prior=achbotCampaignStagePrior($e);
+        $page=min($e['ack_page']??0,max(0,intdiv(count($prior)-1,10)));
+        foreach (array_slice($prior,$page*10,10,true) as $i=>$s) $add(achbotCampaignStageLabel($s,$i),'stage_ack_'.$i);
+        if ($page>0) $add('‹ '.$page,'stage_ack_page_'.($page-1));
+        if (($page+1)*10<count($prior)) $add(($page+2).' ›','stage_ack_page_'.($page+1));
+    } elseif ($screen==='stage_success_metrics' && isset($e['campaign_stage_parent'])) {
+        $title=achbotMessage('payment.campaigns.stage_success_operations');
+        $lines[]=achbotMessage('payment.campaigns.stage_success_help');
+        foreach (array_intersect_key(achbotPaymentHistoryLabels(),achbotServiceHistoryTypes()) as $metric=>$label)
+            $add((in_array($metric,$f['metrics'],true)?'✅ ':'▫️ ').$label,'stage_metric_'.$metric);
+        if ($f['metrics']) $add(achbotMessage('payment.customer_groups.confirm_condition'),'stage_metrics_confirm');
     } elseif ($screen==='metrics') {
-        $title=achbotMessage('payment.customer_groups.add_condition');$lines=[achbotMessage('payment.customer_groups.metric_help')];
+        $title=achbotMessage('payment.customer_groups.add_condition');
+        if (isset($e['campaign_stage_parent'])) {
+            if (achbotCampaignStagePrior($e)) {
+                $add(achbotMessage('payment.campaigns.stage_choose_prior'),'stage_ack');
+                $add(achbotMessage('payment.campaigns.stage_no_success'),'stage_no_success');
+            }
+            $add(achbotMessage('payment.campaigns.stage_unused'),'campaign_unused');
+            $add(achbotMessage('payment.campaigns.stage_eligible'),'campaign_eligible');
+        }$lines=[achbotMessage('payment.customer_groups.metric_help')];
         foreach (['customer_type'=>achbotMessage('payment.customer_groups.customer_type'),'age'=>achbotMessage('payment.customer_groups.age'),'finance'=>achbotMessage('payment.customer_groups.finance'),'activity'=>achbotMessage('payment.customer_groups.activity'),
             'subscription'=>achbotMessage('payment.customer_groups.subscription'),'trial'=>achbotMessage('payment.customer_groups.trial'),'abandoned'=>achbotMessage('payment.customer_groups.abandoned')]+array_diff_key(achbotRichConditionKinds(),['activity'=>true]) as $key=>$label) $add($label,$key);
     } elseif ($screen==='customer_type') {
@@ -712,18 +774,18 @@ function achbotGroupView(mysqli $db,array $e,int $actor,int $primary,int $now): 
         foreach ($found as $item) $add((string)$item['id'],'member_'.$item['id']);
         achbotGroupListNav($e,$e['members'],$found,$page['more'],$rows);$add(achbotMessage('payment.customer_groups.user_search'),'search');
     } elseif ($screen==='draft_list') {
-        $title=achbotMessage(match($d['mode']){'broadcast'=>'broadcast.auto.drafts','coupon'=>'payment.coupons.draft_list','campaign'=>'payment.campaigns.draft_list','gift'=>'payment.promotions.wallet_gift_drafts','topup'=>'payment.promotions.wallet_topup_drafts',default=>'payment.customer_groups.draft_list'});
+        $title=achbotMessage(match($d['mode']){'broadcast'=>'broadcast.auto.drafts','coupon'=>'payment.coupons.draft_list','campaign'=>'payment.campaigns.draft_list','gift'=>'payment.promotions.wallet_gift_drafts','topup'=>'payment.promotions.wallet_topup_drafts','reward'=>'payment.promotions.reward_drafts',default=>'payment.customer_groups.draft_list'});
         $items=achbotPromotionDraftList($db,$actor,$primary,$e['after'],$d['mode'],$e['query']);
         $lines[]=achbotMessage('payment.customer_groups.draft_count',['count'=>achbotGroupNumber(achbotPromotionDraftCount($db,$actor,$primary,$d['mode'],$e['query']))]);
         $more=count($items)>20;if ($more) array_pop($items);
-        if (in_array($d['mode'],['campaign','coupon','gift','topup','broadcast'],true) && !$items) $lines[]=achbotMessage(empty($e['query'])?'payment.campaigns.draft_empty':'payment.campaigns.draft_no_match');
+        if (in_array($d['mode'],['campaign','coupon','gift','topup','reward','broadcast'],true) && !$items) $lines[]=achbotMessage(empty($e['query'])?'payment.campaigns.draft_empty':'payment.campaigns.draft_no_match');
         foreach ($items as $item) $add(achbotGroupDraftType($item).' — '.(in_array($item['mode'],['coupon','gift'],true)?$item['code'].' — ':'').($item['title']!==''?$item['title']:achbotMessage('payment.promotions.draft_untitled')),'draft_'.$item['draft_key']);
         if (!empty($e['history'])) $add(achbotMessage('payment.customer_groups.previous_page'),'previous_page');
         if ($more) $add(achbotMessage('payment.promotions.next'),'next_'.end($items)['draft_key']);
         $add(achbotMessage('payment.customer_groups.search'),'search');
     } elseif ($screen==='draft_search') $title=achbotMessage('payment.customer_groups.search');
     elseif ($screen==='draft_detail'||$screen==='draft_delete') {
-        $row=achbotGroupDraftSelected($db,$actor,$primary,$e);$title=achbotMessage(match($d['mode']){'broadcast'=>'broadcast.composer.draft_detail','coupon'=>'payment.coupons.draft_detail','campaign'=>'payment.campaigns.draft_detail','gift'=>'payment.promotions.wallet_gift_drafts','topup'=>'payment.promotions.wallet_topup_drafts',default=>'payment.customer_groups.draft_detail'});
+        $row=achbotGroupDraftSelected($db,$actor,$primary,$e);$title=achbotMessage(match($d['mode']){'broadcast'=>'broadcast.composer.draft_detail','coupon'=>'payment.coupons.draft_detail','campaign'=>'payment.campaigns.draft_detail','gift'=>'payment.promotions.wallet_gift_drafts','topup'=>'payment.promotions.wallet_topup_drafts','reward'=>'payment.promotions.reward_drafts',default=>'payment.customer_groups.draft_detail'});
         $lines=[...(in_array($d['mode'],['coupon','gift'],true)?[$row['draft']['code']]:[]),$row['draft']['title'],achbotMessage('payment.customer_groups.draft_type',['type'=>achbotGroupDraftType($row['draft'])]),achbotMessage('payment.customer_groups.draft_time',['time'=>$row['updated_at']])];
         if ($screen==='draft_delete') {$lines[]=achbotMessage($d['mode']==='coupon'?'payment.coupons.draft_delete_confirm':($d['mode']==='campaign'?'payment.campaigns.draft_delete_confirm':'payment.customer_groups.draft_delete_confirm'));$add(achbotMessage('payment.customer_groups.draft_delete_button'),'delete_confirm');}
         else {$add(achbotMessage('payment.customer_groups.draft_resume'),'resume');$add(achbotMessage('payment.customer_groups.draft_delete'),'delete');}

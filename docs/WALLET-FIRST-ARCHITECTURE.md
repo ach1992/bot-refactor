@@ -149,7 +149,8 @@ identities before transfer; never silently merge distinct users.
 
 Movement sources: opening balance, payment credit, service debit, service
 compensation, transfer (two atomic legs), purchase referral, onboarding
-referral, authorized admin adjustment, direct wallet gifts, and top-up bonuses.
+referral, authorized admin adjustment, direct wallet gifts, top-up bonuses,
+and service-success cashback.
 Wallet promotions use the existing ledger and shared discount redemption lifecycle.
 An admitted reward retains its original rule facts; a held reward is not a second
 balance. External refunds use authorized manual wallet adjustment, not a new
@@ -168,7 +169,13 @@ stable ID, unique original command namespace/reference (Telegram update,
 scheduled cycle), user, kind, fixed quote
 (price, quantity/plan, units, provider/panel/account identity, policy snapshot),
 funding/debit reference, stage, due-at/attempt metadata, and last classified
-failure. A mutable menu is not the quote authority. New orders are BUY, RENEW,
+failure. A full verified completion commits the original UTC epoch microsecond
+timestamp `successful_at_us` with local effects and final stage, independently
+of later Telegram acknowledgement. Replay never changes it. A partially
+retained BUY after resolution is not full success, and previous operations
+without an original clock retain NULL rather than an invented timestamp.
+Existing reporting windows and historical evidence keep their own semantics.
+A mutable menu is not the quote authority. New orders are BUY, RENEW,
 ADD_VOLUME, ADD_TIME. RENEW operates on an existing local PasarGuard
 subscription; Marzban-only external RENEW_SCONFIG is retired.
 A recurring renewal has one unique account/cycle command; no separate debit
@@ -201,6 +208,10 @@ the first possible Native dispatch; then the intent is immutable. Do not use an 
 or fixed 4096 limit: a durable unique operation record prevents replay. Preserve historical consumption evidence offline; do not replay old claims. Account-level ownership
 must cover paid, free, gift, change, deletion and other conflicting local
 mutations and all aliases of the physical subscription, not just order_id.
+Immutable imported-order origin is read under a current shared lock on its
+exact setting-type index range, not an exclusive scan of unrelated settings.
+The nonunique index preserves all historical rows; duplicate or malformed
+origin and failed reads remain explicit failures, not evidence of legacy origin.
 Independent databases managing the same Native user are outside one local
 transaction boundary. Reuse existing configured ownership and shared physical
 identity within AChBot; diagnose actual conflicting ownership rather than add
@@ -267,7 +278,28 @@ transition decrements remaining exactly once, release does not increment
 it, and a verified eligible restoration increments it once. Unlimited
 (-1) is explicit; zero is a finite exhausted allowance. Per-user capacity includes historical baseline, held
 and consumed uses less explicit grants. Restored/released rows remain
-durable evidence. A stale UI or presentation-only cancellation cannot
+durable evidence. Optional cadence adds a distinct milestone reservation
+to that same journal: a stable award key, reserved/earned/released state,
+and a nullable generated unique active key. Funding a service consumes
+ordinary allowance but does not earn the milestone. Verified service
+completion earns it within the terminal transaction; terminal non-success
+releases the unearned key without erasing the original journal. For
+recharge, verified principal earns it independently of any pending reward
+credit. Existing rows retain NULL award fields; no historic milestones
+are inferred. Optional managed-subscription limits count held and
+consumed entries for the original verified subscription incarnation and
+beneficiary; they are independent of whole-rule and customer limits.
+New BUY operations keep the existing whole-rule/customer allowance.
+Service cashback retains the hold until actual Wallet credit; earning
+and posting are separate recoverable facts. Full original success is the
+default. An explicitly configured per-item reward uses only verified
+retained BUY items and the exact original allocated debit less the
+verified refund, with a single original-operation cap and allowance.
+The original sealed quote retains the promised maximum; terminal
+resolution records the exact earned amount in the same redemption
+journal. The unique credit source prevents replay, including after a
+post-resolution credit failure. Partial delivery is not a historical
+full-success event. A stale UI or presentation-only cancellation cannot
 release an unresolved external claim. Late money for an invalidated
 original service retains the existing Wallet-only recovery path.
 

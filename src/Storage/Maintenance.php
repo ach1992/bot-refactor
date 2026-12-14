@@ -210,6 +210,35 @@ function achbotStorageTarget(mysqli $db,array $row): ?array {
         return achbotActionRetentionNext($db,(int)$row['cutoff'],$ceiling,$id);
     throw new RuntimeException('storage_handler_missing');
 }
+/** Advertising compaction can remove the last retained per-recipient ACK.
+ * Observe only the ready request's pinned scope and reuse native eligibility.
+ * This is an advisory, not a retention hold or a confirmation condition. */
+function achbotStorageAdvertisingCleanupDependencies(mysqli $db,array $row): array {
+    if ($row['category']!=='advertising' || $row['state']!=='ready' ||
+        $row['policy_revision']!==null || (int)$row['cutoff']===0) return [];
+    $plan=achbotStorageReadPlan($row);
+    if (count($plan)!==1 || $plan[0]['source']!=='advertising-v1') return [];
+    require_once __DIR__.'/../Broadcast/CampaignStages.php';
+    $cutoff=(int)$row['cutoff'];
+    $q=achbotProviderStatement($db,"SELECT s.id FROM send_list s
+        JOIN broadcast_automations a ON a.id=s.automation_id
+        WHERE a.campaign_id IS NOT NULL AND s.id<=? AND s.state IN (3,4)
+        AND s.tracking_seconds IS NOT NULL AND EXISTS (
+            SELECT 1 FROM broadcast_ad_entries e WHERE e.broadcast_id=s.id AND ".
+            achbotAdRetentionEligibleSql().') ORDER BY s.id','iii',[$plan[0]['ceiling'],$cutoff,$cutoff]);
+    try {$ids=array_column($q->get_result()->fetch_all(MYSQLI_ASSOC),'id');}
+    finally {$q->close();}
+    $eligible=[];$affected=[];
+    foreach (achbotCampaignStageCleanupDependencies($db,$ids) as $stage) {
+        $jobs=[];
+        foreach ($stage['occurrences'] as $id) {
+            $eligible[$id]??=achbotAdRetentionPreview($db,$id,$cutoff)['eligible']>0;
+            if ($eligible[$id]) $jobs[]=$id;
+        }
+        if ($jobs) {$stage['occurrences']=$jobs;$affected[]=$stage;}
+    }
+    return $affected;
+}
 function achbotStorageAutoEnabled(array $p,string $category): bool {
     return $category==='broadcast_history'?$p['history']['mode']!=='off':($p['automatic'][$category]??false);
 }

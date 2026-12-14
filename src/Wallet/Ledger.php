@@ -107,21 +107,20 @@ function achbotWalletFindEntryLocked(mysqli $db,int $rowId,int $userId,
     }
     $existing = $rows->fetch_assoc();
     $q->close();
-    if ($existing !== null) {
-        if ((int)$existing['user_row_id'] !== $rowId ||
-            (int)$existing['userid'] !== $userId ||
-            (int)$existing['delta_toman'] !== $delta) {
-            throw new RuntimeException('wallet_entry_source_conflict');
-        }
-        return [
-            'id'=>(int)$existing['id'],
-            'before'=>(int)$existing['balance_before'],
-            'after'=>(int)$existing['balance_after'],
-            'actor'=>(int)$existing['actor_userid'],
-            'replayed'=>true,
-        ];
-    }
-    return null;
+    return $existing===null?null:achbotWalletEntryProjection($existing,$rowId,$userId,$delta);
+}
+
+/**
+ * Validate the exact original ledger row after the caller has selected its
+ * source identity. Shared by locked financial replay and historical proof.
+ * The projection intentionally does not expose mutable current balance.
+ */
+function achbotWalletEntryProjection(array $row,int $rowId,int $userId,int $delta): array {
+    if ((int)($row['id']??0)<=0 || (int)($row['user_row_id']??0)!==$rowId ||
+        (int)($row['userid']??0)!==$userId || (int)($row['delta_toman']??0)!==$delta)
+        throw new RuntimeException('wallet_entry_source_conflict');
+    return ['id'=>(int)$row['id'],'before'=>(int)$row['balance_before'],
+        'after'=>(int)$row['balance_after'],'actor'=>(int)$row['actor_userid'],'replayed'=>true];
 }
 
 /**

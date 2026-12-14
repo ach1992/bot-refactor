@@ -11,6 +11,8 @@ from pathlib import Path
 import subprocess
 import time
 import re
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import database_fixture as owned
 from source_fixture import write_extracted_driver
@@ -48,7 +50,16 @@ function bot($method,$args=[]) {
 function achbotNotifyAdmins(...$a){$GLOBALS['events'][]=$a;return true;}
 require_once $root.'/src/Finance/ReceiptHelpers.php';
 foreach (['fetchData','sendRankingReport','getBotReportKeys','calculateSalesBetweenDates','getPaymentSumInRange','getOrderCountInRange','getUserInfoKeys','achbotMutateBotStates','achbotBotToggleDefinitions','setSettings'] as $name)
-    eval(str_replace('__DIR__',var_export($root,true),achbotExtractFunction($root.'/config.php',$name)));
+{
+    $function=str_replace('__DIR__',var_export($root,true),achbotExtractFunction($root.'/config.php',$name));
+    // Pin only the report's request-time dependency, including real route
+    // calls. All production SQL, rendering and other clocks stay unchanged.
+    if ($name==='getBotReportKeys') $function=str_replace('function getBotReportKeys(', 'function fixtureReportKeys(', $function);
+    eval($function);
+}
+function getBotReportKeys($data=null,string|array|null &$body=null,int $page=0) {
+    return fixtureReportKeys($data,$body,$page,(int)$GLOBALS['x']['report_now']);
+}
 $x=json_decode($argv[4],true,512,JSON_THROW_ON_ERROR);
 if (in_array($x['op'],['report','stats_menu','stats_route','range','payments','scheduled','exclusions_route'],true))
     $botState=json_decode(achbotProviderRow($connection,"SELECT value FROM setting WHERE type='BOT_STATES'")['value'],true,512,JSON_THROW_ON_ERROR);
@@ -242,6 +253,10 @@ def main():
     args=parser.parse_args()
     cases=[]
     now=int(time.time())
+    tehran=ZoneInfo('Asia/Tehran')
+    day=datetime.fromtimestamp(now,tehran).replace(hour=0,minute=0,second=0,microsecond=0)
+    today=day.date().isoformat()
+    next_midnight=int((day+timedelta(days=1)).timestamp())
     with owned.owned_database(databases=(DB,)) as (w,e):
         def sql(q):return sql_command(w,e,"SET time_zone='+03:30'; "+q,DB).strip()
         driver=w/'sales-discount.php';write_extracted_driver(driver, DRIVER, ROOT, {
@@ -251,7 +266,7 @@ def main():
         def command(spec):
             return ['php','-n','-d','extension=mysqlnd','-d','extension=mysqli','-d','extension=tokenizer',
                 '-d','allow_url_fopen=0','-d','disable_functions=exec,shell_exec,system,passthru,popen,proc_open,mail',
-                str(driver),str(ROOT),str(w/'mysql.sock'),DB,json.dumps(spec)]
+                str(driver),str(ROOT),str(w/'mysql.sock'),DB,json.dumps({'report_now':now,**spec})]
         def invoke(op,**kw):
             p=subprocess.run(command(dict(op=op,**kw)),env=e,text=True,capture_output=True,timeout=25)
             assert p.returncode==0 and not p.stderr,(op,p.returncode,p.stdout[-1000:],p.stderr[-1000:])
@@ -469,8 +484,6 @@ def main():
         payment_text=' '.join(c['text'] for v in payment_views for b in v['blocks'] if b['type']=='table' for row in b['cells'][1:] for c in row)
         assert '800,000' in payment_text and '110,000' in payment_text and '400,000' not in payment_text,payment_text
         cases.append('actual_payment_reports_preserve_incoming_receipts')
-        from datetime import datetime,timedelta,timezone
-        today=datetime.now(timezone(timedelta(hours=3,minutes=30))).date().isoformat()
         txt=invoke('range',start=today,end=today)[0][0]
         assert '800,000' in txt and '<b>4</b>' in txt,txt
         cases.append('actual_custom_date_sales_and_receipt_count_are_distinct')
@@ -706,7 +719,7 @@ def main():
         sql(f"UPDATE pays SET agent_count=3 WHERE id={historical}")
         free=pay(2011,'zero-commercial-stats',0,'paid_with_wallet')
         operation(2011,'zero-commercial-stats',0,'completed',pid=free)
-        sql(f"INSERT INTO increase_order(userid,server_id,remark,amount,date,volume,day) VALUES (1001,2,'renew-old',10,'{now}',NULL,NULL),(1001,2,'renew-new',20,'{now}',0,0),(1001,2,'volume-only',30,'{now}',3,NULL),(1001,2,'day-only',40,'{now}',NULL,2),(1001,2,'cross-addon',50,'{now}',3,2),(1001,2,'future-renew',60,'{now+86400}',NULL,NULL)")
+        sql(f"INSERT INTO increase_order(userid,server_id,remark,amount,date,volume,day) VALUES (1001,2,'renew-old',10,'{now}',NULL,NULL),(1001,2,'renew-new',20,'{now}',0,0),(1001,2,'volume-only',30,'{now}',3,NULL),(1001,2,'day-only',40,'{now}',NULL,2),(1001,2,'cross-addon',50,'{now}',3,2),(1001,2,'future-renew',60,'{next_midnight}',NULL,NULL)")
         view=invoke('stats_menu',menu='stats_orders')
         keys=view['inline_keyboard']
         order_groups=overview(view['body'])
@@ -719,10 +732,18 @@ def main():
         # the buyer-race operation completed above 1 + historical bulk 3
         # + free commercial 1. No import or orphan.
         assert invoke('history',owner=2009)==1
-        assert '8 اشتراک'==labels['تعداد خرید جدید امروز'],keys
-        assert '9 اشتراک'==labels['تعداد خرید جدید سه ماه'],keys
-        assert '2 اشتراک'==labels['تعداد تمدیدهای امروز'],keys
+        assert '8 اشتراک'==labels['تعداد خرید جدید امروز'],labels
+        assert '9 اشتراک'==labels['تعداد خرید جدید سه ماه'],labels
+        assert '2 اشتراک'==labels['تعداد تمدیدهای امروز'],labels
         cases.append('purchase_quantities_and_renewal_audits_exclude_noncommercial_and_addon_rows')
+        # Exercise the real report at both sides of the local day boundary.
+        # The exact-midnight renewal is still future on the preceding day.
+        before=facts(overview(invoke('stats_menu',menu='stats_orders',report_now=next_midnight-1)['body']))
+        after=facts(overview(invoke('stats_menu',menu='stats_orders',report_now=next_midnight)['body']))
+        assert before['تعداد خرید جدید امروز']=='8 اشتراک' and before['تعداد تمدیدهای امروز']=='2 اشتراک',before
+        assert after['تعداد خرید جدید امروز']=='0 اشتراک' and after['تعداد تمدیدهای امروز']=='1 اشتراک',after
+        assert after['تعداد خرید جدید سه ماه']=='9 اشتراک',after
+        cases.append('report_request_clock_tehran_midnight_inclusive_boundary')
 
         # Verify real report send counts, exact table order/values, and
         # both native budget crossings on actual report routes.
@@ -751,7 +772,7 @@ def main():
         # More than 50 distinct customers with distinct high receipt and
         # wallet amounts, all in every original time window.
         count=510
-        stamp=int(time.time())-60
+        stamp=now-60
         sql("INSERT INTO users(userid,name,username,wallet,date,is_agent,agent_date) VALUES "+
             ",".join(f"({870000000+i},'Fixture','fixture',{10000000+i},'1700000000',1,{stamp})" for i in range(1,count+1)))
         sql("INSERT INTO pays(hash_id,user_id,type,price,request_date,state,server_id,plan_id) VALUES "+

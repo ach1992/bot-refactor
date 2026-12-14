@@ -3,6 +3,7 @@ declare(strict_types=1);
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
 require_once __DIR__.'/Execution.php';
 require_once __DIR__.'/Ownership.php';
+require_once __DIR__.'/ResolutionFacts.php';
 require_once __DIR__.'/../Admin/Access.php';
 require_once __DIR__.'/../Purchase/OrderWrites.php';
 
@@ -63,8 +64,7 @@ function achbotServiceResolutionPlanLocked(mysqli $db,array $op,array $quote,arr
     $count=$buy?$q['quantity']-$retained:1;
     // Exact same allocation as order persistence, without iterating over
     // uncreated units. Original discount/price cannot be recomputed.
-    $refund=$buy?$q['price']-intdiv($q['price'],$q['quantity'])*$retained-
-        min($retained,$q['price']%$q['quantity']):$q['price'];
+    $refund=$buy?achbotServiceUnretainedAmount($q['price'],$q['quantity'],$retained):$q['price'];
     return ['id'=>$id,'quote'=>$op['quote_sha256'],'kind'=>$op['kind'],'stage'=>$op['stage'],
         'debit'=>$op['debit_entry_id'],'retained'=>$retained,'cancel_count'=>$count,'refund'=>$refund,
         'unlinked'=>$unlinked,'mutation'=>$mutation,
@@ -166,8 +166,13 @@ function achbotServiceResolve(mysqli $db,int $id,int $actor,int $primary,string 
         if ($decision==='refunded' && $plan['retained']===0 && $amount===(int)$op['price_toman'] &&
             ($checked['discount_restore_safe']??false)===true)
             achbotDiscountTransitionLocked($db,$resolved,$original,'restored','full_unfulfilled_refund');
+        achbotDiscountServiceAwardsFinalizeLocked($db,$resolved,$original,false);
         achbotServiceStageResolutionReportsLocked($db,$resolved,$original,$primary);
         if (!$db->commit()) throw new RuntimeException('service_resolution_commit');
+        if (isset($original['request']['policy']['service_reward'])) {
+            require_once __DIR__.'/../Finance/ServiceRewards.php';
+            achbotServiceRewardTrySettle($db,$uid,$id,$primary);
+        }
         return ['status'=>$decision,'refund'=>$amount,'retained'=>$plan['retained'],'cancelled'=>$cancelled];
     } catch (Throwable $e) {
         try {$db->rollback();} catch (Throwable $ignored) {}

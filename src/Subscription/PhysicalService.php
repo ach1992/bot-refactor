@@ -2,6 +2,7 @@
 /** One physical subscription may have several independently owned local references. */
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
 require_once __DIR__.'/../Database/Lock.php';
+require_once __DIR__.'/RenewalConsent.php';
 
 /** Stable journal resource key shared by transfer and plan selection. */
 function achbotPhysicalLockName(mysqli $db,array $order,bool $lock=false): string {
@@ -205,7 +206,7 @@ function achbotPhysicalUpdateOrders(mysqli $db,array $rows,int $serverId,int $pl
     if (!$rows || $serverId<=0 || $planId<0)
         throw new RuntimeException('physical_order_update_invalid');
     $sql="UPDATE orders_list SET server_id=?,fileid=?".
-        ($clearRenew?",autoRenew='off'":"").
+        ($clearRenew?','.achbotRenewConsentAssignment('off'):'').
         " WHERE id=? AND server_id=? AND fileid=? AND status=1";
     $s=$db->prepare($sql);
     $modified=0;

@@ -371,6 +371,58 @@ def verify_groups():
         saved=json.loads(sql("SELECT definition FROM customer_segments WHERE title='Advanced native history fixture'"))
         assert saved==dict(rich,negated=True),saved
         cases.append('group_advanced_native_form_multiselect_range_scope_not_cancel_confirm')
+        # Verified recharge is another measure in the same condition
+        # editor, with the same private draft and explicit save boundary.
+        before=no_writes()
+        r=tap(open_group('Verified recharge fixture'),'conditions','add','activity','rich_activity')
+        r=tap(r,'rich_measure','rich_pick_sum','rich_metrics')
+        assert actions(r)['rich_pick_credited_topup']['text']==message('payment.promotions.rich_metric_credited_topup')
+        r=tap(r,'rich_pick_credited_topup','rich_done')
+        assert not any(k.startswith('rich_list_') for k in actions(r)),r
+        r=tap(r,'rich_payment_methods','rich_payment_toggle_manual_usdt','rich_payment_toggle_nowpayments','rich_done')
+        r=tap(r,'rich_payment_networks','rich_payment_toggle_bep20','rich_done')
+        r=tap(r,'rich_operator','rich_pick_at_least','rich_value');r=submit('۱۰۰۰۰۰')
+        r=tap(r,'rich_period','rich_rolling');r=submit('30d')
+        r=tap(r,'rich_confirm')
+        verified={'kind':'activity','measure':'sum','metrics':['credited_topup'],'operator':'at_least',
+                  'value':100000,'period':{'kind':'rolling','seconds':2592000},
+                  'payment':{'methods':['manual_usdt','nowpayments'],'networks':['BEP20']}}
+        assert definition()==verified,definition()
+        r=tap(r,'back','preview')
+        assert 'confirm' in actions(r) and state()['preview']['stats']['proposed_count']==0,r
+        assert_unchanged(before)
+        r=tap(r,'confirm')
+        assert json.loads(sql("SELECT definition FROM customer_segments WHERE title='Verified recharge fixture'"))==verified
+        cases.append('group_verified_recharge_shared_editor_preview_confirm')
+        before=no_writes()
+        r=tap(open_group('Full successful renewal fixture'),'conditions','add','activity','rich_activity')
+        r=tap(r,'rich_measure','rich_pick_streak','rich_metrics')
+        for metric in ('success_buy','success_manual_renew','success_auto_renew','success_volume','success_time'):
+            assert actions(r)['rich_pick_'+metric]['text']==message('payment.promotions.rich_metric_'+metric)
+        r=tap(r,'rich_pick_success_manual_renew','rich_pick_success_auto_renew','rich_done')
+        r=tap(r,'rich_operator','rich_pick_at_least','rich_value');r=submit('۳')
+        r=tap(r,'rich_period','rich_rolling');r=submit('90d')
+        r=tap(r,'rich_payment_methods','rich_payment_toggle_wallet','rich_done')
+        r=tap(r,'rich_payment_origins','rich_payment_toggle_wallet','rich_payment_toggle_automatic','rich_done')
+        r=tap(r,'rich_gap');r=submit('7d')
+        r=tap(r,'rich_calendar','rich_calendar_tz');r=submit('Asia/Tehran')
+        r=tap(r,'rich_calendar_day_1','rich_calendar_day_7','rich_calendar_hours');r=submit('22:00-06:00')
+        r=tap(r,'rich_calendar_done')
+        # The calendar editor is a private working form; going back discards edits.
+        r=tap(r,'rich_calendar','rich_calendar_day_3','rich_back')
+        r=tap(r,'rich_confirm')
+        full={'kind':'activity','measure':'streak','metrics':['success_manual_renew','success_auto_renew'],
+              'operator':'at_least','value':3,'period':{'kind':'rolling','seconds':90*86400},
+              'payment':{'methods':['wallet'],'origins':['wallet','automatic']},'max_gap_seconds':604800,
+              'calendar':{'timezone':'Asia/Tehran','weekdays':[1,7],'start':79200,'end':21600}}
+        assert definition()==full
+        r=tap(r,'back','preview')
+        assert 'confirm' in actions(r) and state()['preview']['stats']['proposed_count']==0,r
+        assert_unchanged(before)
+        r=tap(r,'confirm')
+        assert json.loads(sql("SELECT definition FROM customer_segments WHERE title='Full successful renewal fixture'"))==full
+        cases.append('group_full_success_shared_editor_preview_confirm')
+
         # Earlier lifecycle cases renamed/archived the original fixture.
         # Use an independent, currently active source group here.
         sql("""INSERT INTO customer_segments(title,definition,revision)

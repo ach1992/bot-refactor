@@ -286,8 +286,10 @@ function achbotCheckoutRejectUnfundedLocked(mysqli $db,array $pay,array $attempt
         WHERE id=? AND stage='review' AND wallet_credit_entry_id IS NULL",'i',[(int)$attempt['id']]);
     $n=$s->affected_rows;$s->close();
     if ($n!==1) throw new RuntimeException('manual_reject_cas_failed');
-    $s=achbotProviderStatement($db,"UPDATE pays SET state='declined',approved_by=? WHERE id=? AND state=?",
-        'iis',[$actor,$id,$pay['state']]);
+    $s=achbotProviderStatement($db,"UPDATE pays SET state='declined',approved_by=?,
+        local_declined_by=COALESCE(local_declined_by,?),local_declined_at_us=COALESCE(local_declined_at_us,TIMESTAMPDIFF(MICROSECOND,'1970-01-01 00:00:00',UTC_TIMESTAMP(6)))
+        WHERE id=? AND state=?",
+        'iiis',[$actor,$actor,$id,$pay['state']]);
     $n=$s->affected_rows;$s->close();
     if ($n!==1) throw new RuntimeException('manual_reject_cas_failed');
     $pay['state']='declined';$pay['approved_by']=$actor;

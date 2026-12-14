@@ -18,7 +18,7 @@ function achbotPromotionAdminRule(mysqli $db,int $id,string $mode,bool $locked=f
         ($locked?' FOR UPDATE':''),'is',[$id,$mode]);
 }
 function achbotPromotionAdminDraft(?array $row,string $mode,int $now,bool $inspect=false): array {
-    if (!in_array($mode,['campaign','coupon','gift','topup'],true))
+    if (!in_array($mode,['campaign','coupon','gift','topup','reward'],true))
         throw new InvalidArgumentException('promotion_editor_kind');
     if ($row!==null && ($row['rule_mode']!==$mode || (!$inspect &&
         ($row['archived_at']!==null || $row['ended_at']!==null || ($mode!=='coupon' && achbotPromotionAdminStatus($row,$now)==='ended')))))
@@ -42,18 +42,36 @@ function achbotPromotionAdminDraft(?array $row,string $mode,int $now,bool $inspe
 function achbotPromotionAdminValidationRow(array $draft,?array $current,int $now): array {
     // New relative starts describe activation, not the time the editor opened.
     // Resolve only a local candidate, leaving the preview token/draft stable.
-    if ($draft['id']===null && $draft['start']===0) $draft['start']=$now;
+    $startOnActivation=$draft['id']===null && $draft['start']===0;
+    if ($startOnActivation) $draft['start']=$now;
     if (isset($draft['relative_duration'])) {
         $duration=achbotAudienceInt($draft['relative_duration'],1,PHP_INT_MAX-$draft['start']);
         $draft['end']=$draft['start']+$duration;
     }
     $mode=$draft['mode'];
-    if (!in_array($mode,['coupon','campaign','gift','topup'],true)) throw new InvalidArgumentException('promotion_editor_kind');
+    if (!in_array($mode,['coupon','campaign','gift','topup','reward'],true)) throw new InvalidArgumentException('promotion_editor_kind');
     if (achbotCommercialAudienceMigrationRequired($draft,$draft['config']))
         throw new InvalidArgumentException($mode==='coupon'?'promotion_coupon_audience_migration':'promotion_campaign_audience_migration');
     if ($mode==='coupon' && (achbotCouponTargetMigrationRequired($draft) ||
         ($current!==null && achbotCouponTargetMigrationRequired($current))))
         throw new InvalidArgumentException('promotion_coupon_target_migration');
+    if ($mode==='campaign') {
+        // Preserve known authoring intent independently of live counters.
+        // Never infer initial quota or a relative date from a legacy row.
+        $authoring=$current===null?[]:(achbotPromotionRuleConfig($current,$now)['authoring']??[]);
+        if ($current===null) {
+            if (is_int($draft['remaining'])) $authoring['initial_quota']=$draft['remaining'];
+            $authoring['start_on_activation']=$startOnActivation;
+            if (isset($draft['relative_duration'])) $authoring['relative_duration']=$draft['relative_duration'];
+        } elseif (!empty($draft['schedule_changed'])) {
+            if ((int)$current['starts_at']!==$draft['start']) $authoring['start_on_activation']=false;
+            $oldEnd=$current['ends_at']===null?null:(int)$current['ends_at'];
+            if ((int)$current['starts_at']!==$draft['start'] || $oldEnd!==$draft['end'])
+                unset($authoring['relative_duration']);
+        }
+        unset($draft['config']['authoring']);
+        if ($authoring) $draft['config']['authoring']=$authoring;
+    }
     $config=json_encode($draft['config'],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
     if ($mode==='coupon' && $current!==null) {
         if ($current['rule_mode']!=='coupon') throw new DomainException('promotion_editor_closed');
@@ -81,6 +99,8 @@ function achbotPromotionAdminValidationRow(array $draft,?array $current,int $now
     if ($title==='' || !mb_check_encoding($title,'UTF-8') || mb_strlen($title,'UTF-8')>255)
         throw new InvalidArgumentException('promotion_title');
     foreach (['amount','min','cap'] as $key) achbotAudienceInt($draft[$key],0,2147483647);
+    if ($mode==='campaign' && $draft['id']===null && $draft['remaining']===null)
+        throw new DomainException('promotion_copy_quota_unknown');
     foreach (['remaining','limit'] as $key) achbotAudienceInt($draft[$key],-1,2147483647);
     achbotAudienceInt($draft['priority'],-2147483648,2147483647);
     achbotAudienceInt($draft['start']);
@@ -129,6 +149,18 @@ function achbotPromotionAdminTargets(mysqli $db,array $config,bool $locked,bool 
             $available=$row!==null && (int)$row['available']===1;
             $references[$key][]=['id'=>$id,'title'=>$row['title']??null,'available'=>$available];
             $complete=$complete && $available;
+        }
+    }
+    // Optional campaign association is authoring/report metadata, never
+    // a live service eligibility predicate. Archived/ended campaigns are
+    // still legitimate historical identities; no campaign lock is needed.
+    if (isset($config['campaign_id'])) {
+        $id=$config['campaign_id'];
+        $row=achbotProviderRow($db,"SELECT title FROM discounts WHERE id=? AND rule_mode='campaign'",'i',[$id]);
+        if (!$inspect&&$row===null) throw new DomainException('promotion_target_unavailable');
+        if ($inspect) {
+            $references['campaignlink'][]=['id'=>$id,'title'=>$row['title']??null,'available'=>$row!==null];
+            $complete=$complete&&$row!==null;
         }
     }
     return ['references'=>$references,'complete'=>$complete];
@@ -278,24 +310,74 @@ function achbotPromotionSegmentDependencies(mysqli $db,int $id,int $now): array 
             foreach (achbotAudienceReferenceIds($config['audience']) as $gid) if (isset($affected[$gid])) return true;
         return false;
     };
+    $groupUses=static function(mixed $group) use($affected):bool {
+        return is_string($group) && preg_match('/^seg_([1-9][0-9]*)$/D',$group,$m) &&
+            isset($affected[(int)$m[1]]);
+    };
+    $conditionUses=static function(mixed $condition) use($affected):bool {
+        if (is_array($condition))
+            foreach (achbotAudienceReferenceIds($condition) as $gid) if (isset($affected[$gid])) return true;
+        return false;
+    };
+    $frozenUses=static function(mixed $definition) use($id,&$frozenUses):bool {
+        if (!is_array($definition)) return false;
+        if (($definition['kind']??null)==='segment_frozen')
+            return array_key_exists($id,$definition['groups']);
+        foreach ($definition['conditions']??[] as $child)
+            if ($frozenUses($child)) return true;
+        return false;
+    };
+    $campaignUses=[];
     $q=achbotProviderStatement($db,"SELECT id,rule_mode,title,hash_id,is_active,archived_at,ended_at,expire_date,ends_at,enabled_at,starts_at,rule_config
         FROM discounts WHERE rule_config IS NOT NULL ORDER BY id");
     try {
         foreach ($q->get_result() as $r) {
             $config=json_decode($r['rule_config'],true,512,JSON_THROW_ON_ERROR);
             if (!is_array($config)||!$uses($config)) continue;
+            if ($r['rule_mode']==='campaign') $campaignUses[(int)$r['id']]=true;
             $state=achbotPromotionAdminStatus($r,$now);
             $refs[]=['id'=>(int)$r['id'],'kind'=>$r['rule_mode'],'title'=>$r['title']??$r['hash_id'],'state'=>$state,
                 'future'=>!in_array($state,['ended','archived'],true)];
         }
     } finally {$q->close();}
-    $q=achbotProviderStatement($db,"SELECT a.id,a.state,s.title,JSON_VALUE(s.audience_snapshot,'$.id') AS group_id
+    require_once __DIR__.'/../Broadcast/CampaignStages.php';
+    $q=achbotProviderStatement($db,"SELECT a.id,a.state,a.campaign_id,s.title,
+        JSON_VALUE(s.audience_snapshot,'$.id') AS group_id,
+        IF(JSON_VALUE(s.audience_snapshot,'$.kind')='campaign_stage',s.audience_snapshot,NULL) AS audience_snapshot
         FROM broadcast_automations a JOIN send_list s ON s.id=a.template_job_id
-        WHERE JSON_VALUE(s.audience_snapshot,'$.kind')='segment' ORDER BY a.id");
+        WHERE JSON_VALUE(s.audience_snapshot,'$.kind') IN ('segment','campaign_stage') ORDER BY a.id");
     try {
-        foreach ($q->get_result() as $r) if (isset($affected[(int)$r['group_id']]))
-            $refs[]=['id'=>(int)$r['id'],'kind'=>'automation','title'=>(string)$r['title'],'state'=>$r['state'],
-                'future'=>in_array($r['state'],['active','paused','review'],true)];
+        foreach ($q->get_result() as $r) {
+            $future=in_array($r['state'],['active','paused','review'],true);
+            $linked=$r['audience_snapshot']!==null;
+            $found=false;
+            if (!$linked) $found=isset($affected[(int)$r['group_id']]);
+            else {
+                $snapshot=achbotBroadcastDraftSnapshot($r);
+                $source=$snapshot['source'];
+                // Captured graph evidence retains historical dependencies
+                // even when the current group graph has since changed.
+                $found=$frozenUses($snapshot['definition']) ||
+                    $frozenUses($snapshot['eligibility']['definition']??null) ||
+                    array_key_exists($id,$snapshot['dependencies']);
+                foreach ([$snapshot['base'],$snapshot['eligibility']??[]] as $base) {
+                    if (isset($base['id']) && (int)$base['id']===$id) $found=true;
+                    foreach (['groups','dependencies'] as $key)
+                        foreach ($base[$key]??[] as $dep)
+                            if ((int)$dep['id']===$id) $found=true;
+                }
+                // Current authored references matter for future re-review,
+                // never retrofit them onto already admitted history.
+                if ($future && ($groupUses($source['group']) || $conditionUses($source['conditions']) ||
+                    (isset($campaignUses[(int)$r['campaign_id']]) &&
+                    ($source['group']==='campaign' || achbotCampaignStageHasKind($source['conditions'],'campaign_eligible'))))) $found=true;
+            }
+            if ($found) {
+                $ref=['id'=>(int)$r['id'],'kind'=>'automation','title'=>(string)$r['title'],'state'=>$r['state'],'future'=>$future];
+                if ($linked) $ref['campaign_id']=(int)$r['campaign_id'];
+                $refs[]=$ref;
+            }
+        }
     } finally {$q->close();}
     // Count private drafts without projecting any actor, title or content.
     $drafts=0;
@@ -307,8 +389,12 @@ function achbotPromotionSegmentDependencies(mysqli $db,int $id,int $now): array 
             $found=is_array($draft['config']??null)&&$uses($draft['config']);
             if (!$found&&$mode==='segment'&&is_array($draft['definition']??null))
                 foreach (achbotAudienceReferenceIds($draft['definition']) as $gid) if (isset($affected[$gid])) {$found=true;break;}
-            if (!$found&&$mode==='broadcast'&&preg_match('/^seg_([1-9][0-9]*)$/D',$draft['group']??'',$m))
-                $found=isset($affected[(int)$m[1]]);
+            if (!$found&&$mode==='broadcast') $found=$groupUses($draft['group']??null);
+            if (!$found&&$mode==='campaign') foreach ($draft['stages']??[] as $stage) {
+                if ($groupUses($stage['message']['group']??null) || $conditionUses($stage['conditions']??null)) {
+                    $found=true;break;
+                }
+            }
             if ($found) ++$drafts;
         }
     } finally {$q->close();}
@@ -337,24 +423,29 @@ function achbotPromotionAdminPreview(mysqli $db,array $r,int $now,bool $locked=f
 }
 function achbotPromotionAdminStateLocked(mysqli $db,int $actor,int $primary,int $id,string $action,string $expected,int $now): void {
     achbotPromotionAdminRequireActor($db,$actor,$primary);
-    $before=achbotProviderRow($db,"SELECT * FROM discounts WHERE id=? AND rule_mode IN ('campaign','gift','topup')",'i',[$id]);
+    $before=achbotProviderRow($db,"SELECT * FROM discounts WHERE id=? AND rule_mode IN ('campaign','gift','topup','reward')",'i',[$id]);
     if (!$before || $before['archived_at']!==null) throw new DomainException('promotion_editor_closed');
     if ($action==='enable') achbotPromotionAdminTargets($db,achbotPromotionRuleConfig($before,$now),true);
     $r=achbotPromotionAdminRule($db,$id,$before['rule_mode'],true);
     if (!$r || $r['archived_at']!==null || achbotPromotionRuleRevision($before)!==achbotPromotionRuleRevision($r))
         throw new DomainException('promotion_editor_stale');
     $status=achbotPromotionAdminStatus($r,$now);
+    $postEnd=false;
+    if ($status==='ended' && $r['rule_mode']==='campaign') {
+        require_once __DIR__.'/../Broadcast/CampaignStages.php';
+        $postEnd=achbotCampaignStageHasFuture($db,$r);
+    }
     if ($action==='enable') {
         $preview=achbotPromotionAdminPreview($db,$r,$now,true);
-        if ($preview===null || $status==='ended' || !hash_equals($preview['token'],$expected))
+        if ($preview===null || ($status==='ended' && !$postEnd) || $preview['token']===null || !hash_equals($preview['token'],$expected))
             throw new DomainException('promotion_preview_stale');
         $set='is_active=1,enabled_at=COALESCE(enabled_at,UTC_TIMESTAMP(6))';
     } else {
         if (!hash_equals(substr(achbotPromotionRuleRevision($r),0,24),$expected))
             throw new DomainException('promotion_editor_stale');
         $set=match($action) {
-            'pause'=>$status==='ended'?throw new DomainException('promotion_editor_closed'):'is_active=0',
-            'end'=>$status==='ended'?throw new DomainException('promotion_editor_closed'):'is_active=0,ended_at=UTC_TIMESTAMP(6)',
+            'pause'=>$status==='ended'&&!$postEnd?throw new DomainException('promotion_editor_closed'):'is_active=0',
+            'end'=>$status==='ended'&&!$postEnd?throw new DomainException('promotion_editor_closed'):'is_active=0,ended_at=UTC_TIMESTAMP(6)',
             'archive'=>$status!=='ended'?throw new DomainException('promotion_editor_closed'):'is_active=0,archived_at=UTC_TIMESTAMP(6)',
             default=>throw new InvalidArgumentException('promotion_admin_action')
         };
@@ -363,6 +454,10 @@ function achbotPromotionAdminStateLocked(mysqli $db,int $actor,int $primary,int 
         'sis',[bin2hex(random_bytes(8)),$id,$before['rule_mode']]);
     $n=$q->affected_rows;$q->close();
     if ($n!==1) throw new RuntimeException('promotion_admin_state');
+    if ($r['rule_mode']==='campaign' && in_array($action,['end','archive'],true)) {
+        require_once __DIR__.'/../Broadcast/CampaignStages.php';
+        achbotCampaignStageEndAllLocked($db,$id);
+    }
 }
 
 

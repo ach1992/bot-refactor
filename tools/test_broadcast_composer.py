@@ -566,6 +566,56 @@ def main():
         r=call(callback='broadcastAutoArchived_0')
         r=call(callback='broadcastAutoList_0')
         assert 'message2All' in buttons(r),r
+        # Archived automation and historical occurrence copy into the same
+        # actor-private composer, without registering new jobs or rules.
+        r=call(callback='broadcastAutoRule_'+rule)
+        copy_cb=next(b for b in buttons(r) if b.startswith('broadcastAutoCopy_'))
+        before=sql('CHECKSUM TABLE send_list,broadcast_automations,broadcast_recipients,broadcast_ad_entries,broadcast_ad_attributions,promotion_admin_drafts')
+        r=call(callback=copy_cb)
+        d=state()['draft'];key=state()['working_key']
+        assert d['id'] is None and d['revision'] is None and d['copy_new']
+        assert d['content']['text']=='Future content' and d['schedule']['mode']=='condition' and d['schedule']['cooldown_seconds']==172800,d
+        assert d['schedule']['start_at']==0,d
+        assert sql('CHECKSUM TABLE send_list,broadcast_automations,broadcast_recipients,broadcast_ad_entries,broadcast_ad_attributions,promotion_admin_drafts')==before
+        # Copy is unsaved even if no fields were edited.
+        tap('back')
+        assert state()['exit_confirm']
+        r=tap('back')
+        assert copy_cb in buttons(r),r
+        r=call(callback='broadcastDispatch_'+occurrence)
+        copy_cb=next(b for b in buttons(r) if b.startswith('broadcastCopyDispatch_'))
+        r=call(callback=copy_cb)
+        d=state()['draft'];assert d['id'] is None and d['revision'] is None and d['copy_new']
+        assert d['content']['text']!='Future content' # source occurrence, not later template
+        assert d['schedule']['start_at']==0,d
+        assert not {'history_summary','confirmed_by','occurrence_at','automation_id','sample_userid'} & d.keys()
+        assert sql('CHECKSUM TABLE send_list,broadcast_automations,broadcast_recipients,broadcast_ad_entries,broadcast_ad_attributions,promotion_admin_drafts')==before
+        tap('back');tap('back')
+        assert sql('CHECKSUM TABLE send_list,broadcast_automations,broadcast_recipients,broadcast_ad_entries,broadcast_ad_attributions,promotion_admin_drafts')==before
+        cases.append('archived_automation_and_historical_occurrence_copy_only_authored_definition')
+        # Legacy copy uses the explicit supported predicate, never the
+        # historic delivery fallback for missing/unsupported data.
+        for group in ('has','none','agents','all',None,'invalid'):
+            stored='NULL' if group is None else "'"+group+"'"
+            jid=sql(f"INSERT INTO send_list(type,state,title,text,text_html,target_group) VALUES ('text',3,'Legacy copy fixture','Legacy text','Legacy text',{stored}); SELECT LAST_INSERT_ID()")
+            original=sql(f'SELECT * FROM send_list WHERE id={jid}')
+            r=call(callback='broadcastDispatch_'+jid)
+            legacy_cb=next(b for b in buttons(r) if b.startswith('broadcastCopyDispatch_'))
+            r=call(callback=legacy_cb)
+            d=state()['draft']
+            assert d['group']==(group if group in ('has','none','agents','all') else None),d
+            assert d['purpose'] is None and d['copy_schedule_unknown'] is True,d
+            assert d['content']['text']=='Legacy text' and d['id'] is None
+            tap('back');tap('back')
+            assert sql(f'SELECT * FROM send_list WHERE id={jid}')==original
+            assert sql(f'SELECT COUNT(*) FROM broadcast_recipients WHERE broadcast_id={jid}')=='0'
+            if group=='has':
+                sql(f"UPDATE send_list SET target_group='none' WHERE id={jid}")
+                changed=sql(f'SELECT * FROM send_list WHERE id={jid}')
+                r=call(callback=legacy_cb)
+                assert not any(b.startswith('broadcastW_') for b in buttons(r)),r
+                assert sql(f'SELECT * FROM send_list WHERE id={jid}')==changed
+        cases.append('legacy_dispatch_copy_preserves_only_explicit_supported_audience')
         cases.append('rule_archive_retains_origin_search_list_after_state_change')
         cases.append('rule_pause_private_reapproval_changed_group_dependency_end_archive')
 

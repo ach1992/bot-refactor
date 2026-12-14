@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
+require_once __DIR__.'/../Subscription/RenewalConsent.php';
 
 /** Reuse the original physical owner, not a possibly moved local order. */
 function achbotPgServiceResolutionLock(mysqli $db,array $op,array $quote,array $plan): ?string {
@@ -87,7 +88,7 @@ function achbotPgServiceResolutionRelease(mysqli $db,array $op,array $quote,arra
     // A refunded automatic renewal must not repeatedly charge the same
     // unresolved cycle. The customer can deliberately enable it again.
     if ($op['command_kind']==='automatic_renewal' && $decision==='refunded') {
-        $s=achbotProviderStatement($db,"UPDATE orders_list SET autoRenew='off' WHERE id=? AND userid=?",
+        $s=achbotProviderStatement($db,'UPDATE orders_list SET '.achbotRenewConsentAssignment('off').' WHERE id=? AND userid=?',
             'ii',[$q['order_id'],(int)$op['userid']]);$s->close();
     }
 }

@@ -27,3 +27,14 @@ def visible_body(body):
         else:
             lines.append(rich_text(block['text']))
     return '\n'.join(lines)
+
+
+# Follow the actual displayed group before selecting a nested section.
+def promotion_section_group(action):
+    if action in ('section_eligibility','section_subject','section_transaction','section_scope'):
+        return 'group_conditions'
+    if action in ('section_schedule','section_limits'):
+        return 'group_timing'
+    if action in ('section_name','section_code','section_copy','section_link'):
+        return 'group_advanced'
+    return None

@@ -258,6 +258,19 @@ def identify(manifest,revision):
         manifest['candidate'],manifest['tree'])
     return package_current.runtime_identity(manifest['candidate'],manifest['tree'])
 
+def no_migration_target(manifest,predecessor):
+    # A synthetic same-schema transition is not a replay of the migration
+    # bundled with the installed source release. Only migration-specific
+    # scenarios may add a fresh transition payload.
+    m=copy.deepcopy(manifest)
+    m['update'].update(migration=None,rollback_compatible=True,
+        target_schema_sha256=predecessor['update']['target_schema_sha256'],
+        predecessor_schema_sha256=predecessor['update']['target_schema_sha256'])
+    m['schema_migration_included']=False
+    m['files'].pop('update/migration.php',None)
+    m['file_count']=len(m['files'])
+    return m
+
 def fixture_zip(source,manifest):
     output=io.BytesIO()
     with zipfile.ZipFile(output,'w',zipfile.ZIP_DEFLATED) as archive:
@@ -305,7 +318,8 @@ def ordinary_update(work,env,www,base,ctx,zipped,source,checks,predecessor=None)
 """.replace('FIXTURE_MAP',json.dumps(str(mapping)))
     transport.write_text(code[:start]+substitute+code[end:])
     prior=copy.deepcopy(prior_source)
-    target=copy.deepcopy(source)
+    assert prior['update']['target_schema_sha256']==source['update']['target_schema_sha256'], 'ordinary fixture requires equal schemas'
+    target=no_migration_target(source,prior)
     rows=[];responses={}
     api='https://api.github.com/repositories/1414837380'
     downloads='https://github.com/owned-fixture/before-rename/releases/download/'
@@ -608,7 +622,8 @@ def web_cases(work,env,checks,predecessor=None):
             marker='<title>Freedom Shop | Updater</title>'
             assert panel_source.count(marker)==1
             panel.write_text(panel_source.replace(marker,'<title>Freedom Shop | Updater '+revision+'</title>'))
-            m=copy.deepcopy(prior)
+            m=no_migration_target(prior,prior)
+            (stage/'update/migration.php').unlink(missing_ok=True)
             (stage/package_current.IDENTITY_MEMBER).write_bytes(identify(m,revision))
             m['update']['predecessor']=predecessor_tag
             m['update']['predecessor_schema_sha256']=prior['update']['target_schema_sha256']

@@ -6,8 +6,10 @@ require_once __DIR__.'/PaymentLifecycle.php';
 require_once __DIR__.'/ReceiptHelpers.php';
 require_once __DIR__.'/../Plans/Addons.php';
 require_once __DIR__.'/../Services/Ownership.php';
+require_once __DIR__.'/../Services/SubjectFacts.php';
 require_once __DIR__.'/../Purchase/AgentPricing.php';
 require_once __DIR__.'/PromotionRules.php';
+require_once __DIR__.'/ServicePaymentOffers.php';
 require_once __DIR__.'/CheckoutPolicy.php';
 
 /** The final schema owns newly selected payment methods. An error is never
@@ -65,15 +67,20 @@ function achbotCheckoutDraftFingerprint(array $p): string {
     ]));
 }
 
+function achbotCheckoutOriginalBinding(array $op,array $quote,array $pay): bool {
+    $original=$quote['request']['policy']['checkout']??null;
+    return (int)($pay['id']??0)>0 && (int)($pay['checkout_operation_id']??0)===(int)$op['id'] &&
+        (int)($pay['user_id']??0)===(int)$op['userid'] &&
+        $op['command_kind']==='checkout' && $op['command_ref']===(string)$pay['id'] &&
+        is_array($original) && ($original['hash']??null)===$pay['hash_id'] &&
+        ($original['type']??null)===$pay['type'] &&
+        hash_equals((string)($original['fingerprint']??''),achbotCheckoutDraftFingerprint($pay));
+}
 function achbotCheckoutOriginalCommandLocked(mysqli $db,array $pay): array {
     $id=(int)($pay['checkout_operation_id']??0);
     if ($id<=0) throw new RuntimeException('checkout_original_command_missing');
     [$op,$quote,$owner]=achbotServiceReadLocked($db,(int)$pay['user_id'],$id);
-    $original=$quote['request']['policy']['checkout']??null;
-    if ($op['command_kind']!=='checkout' || $op['command_ref']!==(string)$pay['id'] ||
-        !is_array($original) || ($original['hash']??null)!==$pay['hash_id'] ||
-        ($original['type']??null)!==$pay['type'] ||
-        !hash_equals((string)($original['fingerprint']??''),achbotCheckoutDraftFingerprint($pay)))
+    if (!achbotCheckoutOriginalBinding($op,$quote,$pay))
         throw new RuntimeException('checkout_original_command_changed');
     return [$op,$quote,$owner];
 }
@@ -237,7 +244,7 @@ function achbotCheckoutPromotionBaseLocked(mysqli $db,array $pay,array $q,array 
 
 /** Seal the entitlement and naming policy before the customer sees a standard
  * purchase/renewal quote. NULL is never permission to rebuild a stale quote. */
-function achbotCheckoutSealDraftLocked(mysqli $db,int $id,array $pay,array $display,array $states): void {
+function achbotCheckoutSealDraftLocked(mysqli $db,int $id,array $pay,array $display,array $states,?array $subject=null): void {
     $standard=$pay['type']==='BUY_SUB' && (float)$pay['day']===0.0 && (float)$pay['volume']===0.0;
     // NULL is an inactive historical draft, never a current command.
     $context=['version'=>1];
@@ -291,10 +298,10 @@ function achbotCheckoutSealDraftLocked(mysqli $db,int $id,array $pay,array $disp
         $base=achbotPromotionDraftBase($pay,$context);
         $plan=achbotProviderRow($db,'SELECT * FROM server_plans WHERE id=? FOR UPDATE','i',[$base['plan_id']]);
         if ($plan!==null) {
-            $campaign=achbotPromotionChooseLocked($db,(int)$pay['user_id'],$base,$plan,time());
-            if ($campaign!==null) {
-                $context['campaign']=$campaign;$price-=$campaign['saving'];
-            }
+            if ($base['order_id']>0 && ($subject!==null ||
+                achbotPromotionQuoteNeedsSubjectContext($db,achbotCheckoutMode($pay),time())))
+                achbotCheckoutDraftSubjectContextLocked($db,$pay,$base,$subject);
+            [$context,$price]=achbotServicePaymentCampaignFieldsLocked($db,(int)$pay['user_id'],$base,$plan,time(),$context);
         }
     }
     $context=achbotServiceJson($context);
@@ -302,6 +309,18 @@ function achbotCheckoutSealDraftLocked(mysqli $db,int $id,array $pay,array $disp
     $s=achbotProviderStatement($db,'UPDATE pays SET checkout_draft_context=?,draft_expires_at=?,price=? WHERE id=? AND checkout_draft_context IS NULL AND draft_expires_at IS NULL','siii',[$context,$deadline,$price,$id]);
     $n=$s->affected_rows;$s->close();
     if ($n!==1) throw new RuntimeException('checkout_draft_context_bind_failed');
+}
+function achbotCheckoutDraftSubjectContextLocked(mysqli $db,array $pay,array &$q,?array $subject): void {
+    if (($q['order_id']??0)<=0) return;
+    $uid=(int)$pay['user_id'];
+    $o=achbotProviderRow($db,'SELECT * FROM orders_list WHERE id=? AND userid=? FOR UPDATE','ii',[$q['order_id'],$uid]);
+    if (!$o || (int)$o['status']!==1) return;
+    $q['remark']=$o['remark'];$q['uuid']=(string)$o['uuid'];
+    try {$local=achbotServiceLocalTargetLocked($db,$uid,$q,true);}
+    catch (DomainException $e) {return;}
+    $target=$local['identity'];$adapter=achbotProviderDefinition($target['provider']);
+    if (isset($adapter['service_checkout_pin']) && ($adapter['service_checkout_pin'])($pay,$target,$q))
+        achbotServiceSubjectContextLocked($db,$uid,$q,$target,$subject);
 }
 function achbotCheckoutReadDraftContext(array $pay): array {
     $context=json_decode((string)($pay['checkout_draft_context']??''),true);
@@ -334,11 +353,23 @@ function achbotCheckoutHistoricalContext(array $pay): bool {
                 $f=achbotWalletTopupDraftFact($pay);
                 if ($f===null || !is_int($f['rule_id']??null) || $f['rule_id']<=0 ||
                     achbotWalletPromotionFact(['wallet_facts'=>json_encode($f,JSON_THROW_ON_ERROR),
-                        'discount_id'=>$f['rule_id'],'wallet_pay_id'=>$pay['id']])!==$f) return false;
+                        'discount_id'=>$f['rule_id'],'wallet_pay_id'=>$pay['id'],'userid'=>$pay['user_id']])!==$f) return false;
                 $keys[]='wallet_bonus';
+            }
+            if (array_key_exists('wallet_bonus_choices',$c)) {
+                require_once __DIR__.'/WalletPromotions.php';
+                if (achbotWalletTopupDraftOffers($pay)===null) return false;
+                $keys[]='wallet_bonus_choices';
             }
             return !array_diff(array_keys($c),$keys);
         }
+        if (($offers=achbotServicePaymentDraftOffers($pay))!==null) {
+            foreach (array_intersect_key(achbotPromotionPaymentChoices(false),$offers) as $payment)
+                if (!achbotCheckoutHistoricalContext(achbotServicePaymentSelect($pay,$payment))) return false;
+            return true;
+        }
+        $payment=achbotServicePaymentOriginalChoice($pay);
+        if ($payment!==null) $keys[]='service_payment';
         if ((int)$pay['plan_id']<=0 || (int)$pay['server_id']<=0) return false;
         $buy=in_array($mode,['standard','custom'],true);
         if ($buy ? (int)$pay['order_id']!==0 : (int)$pay['order_id']<=0) return false;
@@ -396,15 +427,35 @@ function achbotCheckoutHistoricalContext(array $pay): bool {
                 if (!is_array($terms) || !is_int($terms['min']??null) || !is_int($terms['max']??null) ||
                     !is_int($terms['amount']??null) || !in_array($terms['type']??null,['percent','amount'],true) ||
                     $amount<$terms['min']) return false;
-                $benefit=achbotPromotionBenefits(array_replace($base,['price'=>$amount]),
-                    achbotPromotionEffects($terms,$terms['config']??[]),achbotUnitDurationLimit(0),achbotQuoteVolumeLimit($base));
+                $condition=$terms['config']['transaction_conditions']??null;
+                if ($condition!==null&&achbotCommercialConditionNeedsPayment($condition)&&
+                    ($payment===null||achbotCommercialConditionFact($condition,array_replace($base,['price'=>$amount,'_payment'=>$payment]))!==true))
+                    return false;
+                $stage=array_replace($base,['price'=>$amount]);
+                $selected=achbotBenefitPatternOriginalSelection($terms,$stage,$f['pattern']??null);
+                achbotBenefitAwardKey($f,(int)$pay['user_id']);
+                if (achbotBenefitCandidatePaymentFact($terms['config']??[],['price'=>$price,'_payment'=>$payment],$terms['mode']??'coupon')!==true) return false;
+                $benefit=achbotPromotionBenefits($stage,
+                    achbotPromotionEffects($terms,$terms['config']??[],$selected),achbotUnitDurationLimit(0),achbotQuoteVolumeLimit($base));
                 if ($benefit['saving']!==$f['saving'] ||
                     (isset($f['days']) && ($benefit['days']!==$f['days'] || $benefit['volume']!==$f['volume']))) return false;
                 $amount-=$f['saving'];
             }
             $keys[]=$key;
         }
-        if ($amount!==$price) return false;
+        if (isset($c['service_reward'])) {
+            $rewardRequest=$base;$rewardRequest['policy']??=[];
+            if (isset($c['campaign'])) $rewardRequest['policy']['campaign']=$c['campaign'];
+            if (isset($c['discounts'])) $rewardRequest['policy']['discounts']=$c['discounts'];
+            $rewardRequest['policy']['service_reward']=$c['service_reward'];
+            $rewardRequest['price']=$price;$rewardRequest['_payment']=$payment;
+            if ($units!==null) {$rewardRequest['days']=$units['days'];$rewardRequest['volume']=$units['volume'];}
+            achbotServiceRewardQuoteFact($rewardRequest,(int)$pay['user_id']);
+            $keys[]='service_reward';
+        }
+        if ($amount!==$price || ($payment!==null && $payment['method']!=='wallet' && $price===0 &&
+            (achbotServicePaymentDependent($c['campaign']??null)||achbotServicePaymentDependent($c['discounts'][0]??null)||
+             achbotServicePaymentDependent($c['service_reward']??null)))) return false;
         $zeroKey=match($mode) {'standard'=>'zero_commercial','custom'=>'zero_custom',default=>'zero_managed'};
         $zeroValues=match($mode) {
             'standard'=>['primary_admin','agency'],'custom'=>['configured_rates','agency'],
@@ -492,6 +543,8 @@ function achbotCheckoutDraftRequestLocked(mysqli $db,array $pay,array $states): 
     if (($context['discount_applied']??false)===true) throw new DomainException('discount_legacy_draft_requires_requote');
     if (isset($context['discounts'])) $q['policy']['discounts']=$context['discounts'];
     if (isset($context['campaign'])) $q['policy']['campaign']=$context['campaign'];
+    if (isset($context['service_reward'])) $q['policy']['service_reward']=$context['service_reward'];
+    if (($payment=achbotServicePaymentOriginalChoice($pay))!==null) $q['policy']['service_payment']=$payment;
     return achbotServiceQuoteRequest(achbotPromotionApplyQuoteUnits($q));
 }
 
@@ -553,6 +606,40 @@ function achbotCheckoutPaymentProjectionLocked(mysqli $db,int $actor,string $typ
     return ['payment_methods'=>array_keys($options),'payment_networks'=>$options,'phone_needed'=>$needed];
 }
 
+/** Resolve gateway eligibility at the actually advertised price per
+ * registry choice. Cache only identical amount projections within the
+ * current locked owner snapshot. Free confirmation remains internal. */
+function achbotCheckoutDraftPaymentProjectionLocked(mysqli $db,array $pay,int $actor): array {
+    $offers=achbotServicePaymentDraftOffers($pay);
+    if ($offers===null) return achbotCheckoutPaymentProjectionLocked($db,$actor,$pay['type'],(int)$pay['price']);
+    $memo=[];$methods=[];$needed=[];$choices=[];
+    foreach (achbotCheckoutMethodRegistry() as $method=>$def) {
+        $allNeed=true;
+        foreach ($def['choices'] as $tag=>$meta) {
+            $choice=achbotSelectedPaymentMethodFacts($method,$meta['network']);
+            $offer=$offers[achbotPaymentChoiceKey($choice)]??null;
+            if ($offer===null) continue;
+            $price=achbotServicePaymentOfferPrice($offer,(int)$pay['price']);
+            if ($price===0) {
+                if ($method!=='wallet') continue;
+                $eligible=true;$need=false;
+            } else {
+                if (!isset($memo[$price])) $memo[$price]=achbotCheckoutPaymentProjectionLocked($db,$actor,$pay['type'],$price);
+                $p=$memo[$price];$eligible=isset($p['payment_networks'][$method])&&
+                    ($meta['network']===null||in_array($meta['network'],$p['payment_networks'][$method],true));
+                $need=isset($p['phone_needed'][$method]);
+            }
+            if (!$eligible) continue;
+            $methods[$method]??=[];
+            if ($meta['network']!==null) $methods[$method][]=$meta['network'];
+            $choices[$tag]=['price'=>$price,'phone_needed'=>$need];
+            if ($need) $needed['tag:'.$tag]=true;else $allNeed=false;
+        }
+        if (isset($methods[$method])&&$allNeed) $needed[$method]=true;
+    }
+    return ['payment_methods'=>array_keys($methods),'payment_networks'=>$methods,'phone_needed'=>$needed,'service_payment_choices'=>$choices];
+}
+
 /** Common eligibility for an unclaimed current draft. The caller owns
  * the owner/draft locks; existing issued/funded recovery never uses this. */
 function achbotCheckoutUnclaimedViewLocked(mysqli $db,array $pay,int $actor): void {
@@ -574,9 +661,10 @@ function achbotCheckoutDraftPaymentOptions(mysqli $db,int $id,int $actor,?array 
         $pay=achbotProviderRow($db,'SELECT * FROM pays WHERE id=? AND user_id=? FOR UPDATE','ii',[$id,$actor]);
         if (!$pay) throw new DomainException('checkout_view_missing');
         achbotCheckoutUnclaimedViewLocked($db,$pay,$actor);
-        $methods=achbotCheckoutPaymentOptionsLocked($db,$actor,$pay['type'],(int)$pay['price'],$phoneNeeded);
+        $projection=achbotCheckoutDraftPaymentProjectionLocked($db,$pay,$actor);
+        if ($phoneNeeded!==null) $phoneNeeded=$projection['phone_needed'];
         $db->rollback();
-        return $methods;
+        return $projection['payment_networks'];
     } catch (Throwable $e) {
         if ($begun) try {$db->rollback();} catch (Throwable $ignored) {}
         if (!($e instanceof DomainException))
@@ -589,7 +677,7 @@ function achbotCheckoutDraftPaymentOptions(mysqli $db,int $id,int $actor,?array 
 /** Read original unclaimed checkout, validate its actual local admission,
  * and capture the exact display context. Caller holds owner and pay locks.
  * No external I/O, no new operation, no Wallet write. */
-function achbotCheckoutDraftViewLocked(mysqli $db,array $pay,int $actor,array $states): array {
+function achbotCheckoutDraftViewLocked(mysqli $db,array $pay,int $actor,array $states,?array $subject=null,bool $withSubject=false): array {
     achbotCheckoutUnclaimedViewLocked($db,$pay,$actor);
     $mode=achbotCheckoutMode($pay);
     if (!in_array($mode,['standard','custom','renew','day','volume'],true))
@@ -612,6 +700,8 @@ function achbotCheckoutDraftViewLocked(mysqli $db,array $pay,int $actor,array $s
         $category=achbotProviderRow($db,'SELECT title FROM server_categories WHERE id=? AND active=1 FOR UPDATE','i',[(int)$plan['catid']]);
         if (!$category) throw new DomainException('checkout_view_category_unavailable');
     }
+    if ($withSubject && $q['order_id']>0)
+        achbotServiceSubjectContextLocked($db,$actor,$q,$target,$subject);
     return ['pay'=>$pay,'mode'=>$mode,'quote'=>$q,'plan'=>$plan,'category'=>$category,
         'context'=>$context];
 }
@@ -627,7 +717,7 @@ function achbotCheckoutDraftView(mysqli $db,int $id,int $actor,array $states): ?
         $pay=achbotProviderRow($db,'SELECT * FROM pays WHERE id=? AND user_id=? FOR UPDATE','ii',[$id,$actor]);
         if (!$pay) throw new DomainException('checkout_view_missing');
         $view=achbotCheckoutDraftViewLocked($db,$pay,$actor,$states);
-        $view+=achbotCheckoutPaymentProjectionLocked($db,$actor,$pay['type'],(int)$pay['price']);
+        $view+=achbotCheckoutDraftPaymentProjectionLocked($db,$pay,$actor);
         $db->rollback();return $view;
     } catch (Throwable $e) {
         if ($begun) try {$db->rollback();} catch (Throwable $ignored) {}
@@ -653,9 +743,10 @@ function achbotCheckoutContinueAttemptLocked(mysqli $db,array $pay,array $attemp
     elseif ($pay['type']!=='INCREASE_WALLET') throw new DomainException('checkout_original_command_missing');
     return $pay['checkout_operation_id']===null?null:(int)$pay['checkout_operation_id'];
 }
-/** First admission. No existing attempt, stale caller policy or supplied
- * operation identifier can authorize a new invoice. */
-function achbotCheckoutAdmitDraftLocked(mysqli $db,array $pay,string $method): ?int {
+/** Shared SQL-only first-admission validation. This does not reserve
+ * a quote, debit, hold a promotion or call a Native provider. An optional
+ * observation may run only after this same current local validation. */
+function achbotCheckoutAdmissionPlanLocked(mysqli $db,array $pay,string $method): array {
     $uid=(int)$pay['user_id'];$id=(int)$pay['id'];
     if (!achbotPayUxCurrentDraft($pay))
         throw new DomainException('checkout_draft_unavailable');
@@ -681,9 +772,7 @@ function achbotCheckoutAdmitDraftLocked(mysqli $db,array $pay,string $method): ?
     if ($pay['type']==='INCREASE_WALLET') {
         if ($method==='wallet' || $pay['checkout_operation_id']!==null)
             throw new DomainException('checkout_topup_method_invalid');
-        require_once __DIR__.'/WalletPromotions.php';
-        achbotWalletTopupAdmitLocked($db,$pay,time());
-        return null;
+        return ['topup'=>true];
     }
     // New service admission must be able to journal and protect its original
     // result before taking money. Existing issued receipts remain creditable
@@ -702,7 +791,7 @@ function achbotCheckoutAdmitDraftLocked(mysqli $db,array $pay,string $method): ?
     if ($pay['checkout_operation_id']!==null) {
         [$op]=achbotCheckoutOriginalCommandLocked($db,$pay);
         if ($op['stage']!=='awaiting_funds') throw new DomainException('checkout_original_command_closed');
-        return (int)$op['id'];
+        return ['existing'=>(int)$op['id']];
     }
     $local=achbotServiceLocalTargetLocked($db,$uid,$q,true);
     if ($method!=='wallet' && $q['kind']==='BUY' && (int)$local['capacity']<$q['quantity'])
@@ -712,8 +801,35 @@ function achbotCheckoutAdmitDraftLocked(mysqli $db,array $pay,string $method): ?
     if (!isset($adapter['service_checkout_pin']) ||
         !($adapter['service_checkout_pin'])($pay,$target,$q))
         throw new DomainException('checkout_original_target_changed');
+    return ['request'=>$q,'target'=>$target];
+}
+
+/** First admission repeats all local checks under the actual money lock.
+ * A preliminary observation never confers permission to issue. */
+function achbotCheckoutAdmitDraftLocked(mysqli $db,array $pay,string $method,?array $subject=null,?string $network=null): ?int {
+    $uid=(int)$pay['user_id'];$id=(int)$pay['id'];
+    $original=$pay;
+    $pay=achbotServicePaymentSelectLocked($db,$pay,$method,$network);
+    $plan=achbotCheckoutAdmissionPlanLocked($db,$pay,$method);
+    if (!empty($plan['topup'])) {
+        require_once __DIR__.'/WalletPromotions.php';
+        achbotWalletTopupAdmitLocked($db,$pay,time(),$method,$network);
+        return null;
+    }
+    if (isset($plan['existing'])) return $plan['existing'];
+    $q=$plan['request'];$target=$plan['target'];
     require_once __DIR__.'/Discounts.php';
+    if (($subject['pay_id']??null)!==$id || ($subject['hash']??null)!==$pay['hash_id']) $subject=null;
+    if ($q['kind']==='RENEW' || achbotPromotionHasSubjectConditions($q))
+        achbotServiceSubjectContextLocked($db,$uid,$q,$target,$subject,true,achbotPromotionHasSubjectConditions($q));
     $facts=achbotDiscountRevalidateLocked($db,$pay,$q);
+    if (isset($q['policy']['service_reward'])) {
+        $rewardPlan=achbotProviderRow($db,'SELECT * FROM server_plans WHERE id=? FOR UPDATE','i',[$q['plan_id']]);
+        if (!$rewardPlan) throw new DomainException('discount_quote_changed');
+        if (!$facts) achbotCheckoutPromotionBaseLocked($db,$pay,$q,$rewardPlan);
+        $facts[]=achbotServiceRewardRevalidateLocked($db,$uid,$q,$rewardPlan);
+    }
+    achbotServicePaymentCommitLocked($db,$original,$pay);
     $operation=achbotServiceIssueLocked($db,$uid,'checkout',(string)$id,$q);
     require_once __DIR__.'/../Broadcast/Attribution.php';
     achbotAdAttributeLocked($db,$operation,$uid,time());
@@ -752,16 +868,62 @@ function achbotManualApprovalCallbackData(array $pay): string {
     return 'pa_'.$hash;
 }
 
-/** The actual customer wallet callback: exact owner and original invoice, no remote
- * calls, one debit and capacity reservation. Replaying the callback reads
- * the original funded command rather than executing old service handlers. */
+/** Resolve only a first, exact owner-bound renewal draft. A missing or
+ * ambiguous row and any existing original skip optional observation. */
+function achbotCheckoutSubjectObservation(mysqli $db,int $uid,string $hash,string $method,?int $payId=null,?string $network=null): ?array {
+    $sql='SELECT * FROM pays WHERE hash_id=? AND user_id=?';
+    $types='si';$values=[$hash,$uid];
+    if ($payId!==null) {$sql.=' AND id=?';$types.='i';$values[]=$payId;}
+    $s=achbotProviderStatement($db,$sql.' LIMIT 2',$types,$values);
+    $rows=$s->get_result()->fetch_all(MYSQLI_ASSOC);$s->close();
+    if (count($rows)!==1) return null;
+    $p=$rows[0];$id=(int)$p['id'];
+    if ($p['checkout_operation_id']!==null || !achbotPayUxCurrentDraft($p) ||
+        !achbotPayUxUnclaimedDraftUsable($db,$p)) return null;
+    $route=achbotCheckoutMode($p);
+    if (!in_array($route,['renew','day','volume'],true)) return null;
+    if ($route!=='renew') {
+        $context=json_decode((string)$p['checkout_draft_context'],true);
+        if (!is_array($context)) return null;
+        if (!isset($context['service_offers'])&&!achbotPromotionQuoteHasSubjectObservation(['policy'=>$context],$route)) return null;
+    }
+    if (achbotProviderRow($db,'SELECT id FROM payment_attempts WHERE pay_row_id=? LIMIT 1','i',[$id])) return null;
+    // A missing required evidence key already denies the actual command.
+    // Do not start even an optional provider read for that rejected path.
+    try {achbotPaymentEvidenceKey();} catch (RuntimeException $e) {return null;}
+    // Validate the same owner-bound draft, monetary method, zero-price
+    // authorization, current local offer and physical pin as actual
+    // admission. Release the brief SQL locks before any optional I/O.
+    // A normal refusal is handled by the actual admission path, with
+    // its existing error contract. No effects are reserved in preflight.
+    if (!achbotAddonBeginRangeTransaction($db)) throw new RuntimeException('checkout_subject_preflight_begin');
+    try {
+        $current=achbotCheckoutPayLocked($db,$id,$uid);
+        if (!hash_equals($hash,(string)$current['hash_id']) ||
+            $current['checkout_operation_id']!==null) return null;
+        $selected=achbotServicePaymentSelectLocked($db,$current,$method,$network);
+        $context=json_decode((string)$selected['checkout_draft_context'],true,32,JSON_THROW_ON_ERROR);
+        if ($route!=='renew'&&!achbotPromotionQuoteHasSubjectObservation(['policy'=>$context],$route)) return null;
+        $plan=achbotCheckoutAdmissionPlanLocked($db,$selected,$method);
+        if (!isset($plan['target'],$plan['request']['order_id'])) return null;
+        $orderId=$plan['request']['order_id'];
+    } catch (DomainException $e) {return null;}
+    finally {$db->rollback();}
+    $handle=achbotServiceSubjectObserve($db,$uid,$orderId);
+    return $handle===null?null:$handle+['pay_id'=>$id,'hash'=>$hash];
+}
+
+/** The actual customer wallet callback: exact owner and original invoice,
+ * optional read-only observation before money locks, one debit and capacity
+ * reservation. Replay reads the original funded command. */
 function achbotCheckoutWallet(mysqli $db,string $hash,int $actor,array $states): array {
     achbotPaymentEvidenceRequireAutocommit($db);
     achbotCheckoutRequireSchema($db);
-    // Resolve the subject only under its owner/pay locks. All first-admission
-    // transactions therefore use RR, so an add-on range cannot gain phantoms.
-    if (!achbotAddonBeginRangeTransaction($db)) throw new RuntimeException('checkout_wallet_begin');
+    // The preliminary observation is not admission authority. All first
+    // admissions revalidate under owner/pay locks and RR.
+    $subject=achbotCheckoutSubjectObservation($db,$actor,$hash,'wallet');
     try {
+        if (!achbotAddonBeginRangeTransaction($db)) throw new RuntimeException('checkout_wallet_begin');
         $owner=achbotWalletLockOwnerLocked($db,$actor);
         $s=achbotProviderStatement($db,'SELECT * FROM pays WHERE hash_id=? AND user_id=? LIMIT 2 FOR UPDATE','si',[$hash,$actor]);
         $rows=$s->get_result()->fetch_all(MYSQLI_ASSOC);$s->close();
@@ -783,12 +945,13 @@ function achbotCheckoutWallet(mysqli $db,string $hash,int $actor,array $states):
             $db->rollback();
             return ['status'=>'already_funded','operation'=>(int)$op['id'],'stage'=>$op['stage']];
         }
-        $operation=achbotCheckoutAdmitDraftLocked($db,$pay,'wallet');
+        $operation=achbotCheckoutAdmitDraftLocked($db,$pay,'wallet',$subject);
         if ($operation===null) throw new DomainException('checkout_topup_method_invalid');
         $fund=achbotServiceFundLocked($db,$actor,$operation);
         if ($fund!=='funded') {
+            $selected=achbotCheckoutPayLocked($db,$id,$actor);
             $db->rollback(); // decline is not a claim on another method
-            return ['status'=>$fund,'wallet'=>$owner['wallet'],'price'=>(int)$pay['price'],'mode'=>$mode];
+            return ['status'=>$fund,'wallet'=>$owner['wallet'],'price'=>(int)$selected['price'],'mode'=>$mode];
         }
         $s=achbotProviderStatement($db,"UPDATE pays SET state='paid_with_wallet' WHERE id=? AND checkout_operation_id=?",'ii',[$id,$operation]);
         $n=$s->affected_rows;$s->close();
@@ -799,4 +962,5 @@ function achbotCheckoutWallet(mysqli $db,string $hash,int $actor,array $states):
         if (!$db->commit()) throw new RuntimeException('checkout_wallet_commit');
         return ['status'=>'funded','operation'=>$operation,'stage'=>'funded'];
     } catch (Throwable $e) {$db->rollback();throw $e;}
+    finally {achbotServiceSubjectRelease($db,$subject);}
 }

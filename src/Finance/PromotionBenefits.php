@@ -49,6 +49,43 @@ function achbotPromotionRatio(int $a,int $b,int $d,int $bound): ?int {
     return $whole;
 }
 
+/** The Wallet stores a signed INT balance; a credit may span the full
+ * difference between its endpoints. Explicit authored caps are applied
+ * BEFORE deciding representability. No implicit percentage truncation. */
+function achbotPromotionCreditAmount(int $principal,?array $money): int {
+    if ($principal<0) throw new InvalidArgumentException('promotion_credit_basis');
+    if ($money===null) return 0;
+    $cap=$money['cap']??0;
+    $bonus=$money['type']==='percent'?achbotPromotionRatio($principal,$money['amount'],100,PHP_INT_MAX):$money['amount'];
+    if ($bonus===null) {
+        if ($cap>0) return $cap;
+        throw new DomainException('wallet_promotion_amount_out_of_range');
+    }
+    if ($cap>0) $bonus=min($bonus,$cap);
+    if ($bonus>4294967295) throw new DomainException('wallet_promotion_amount_out_of_range');
+    return $bonus;
+}
+/** One original reward/allowance; an explicit per-item policy grants
+ * fixed Toman for each verified retained item, or percentage of their
+ * exact original allocated net debit. The authored cap is per original.
+ * A full-operation reward is unchanged; no partial reward by default. */
+function achbotServiceRewardAmount(array $q,?array $money,bool $perItem,int $retained): int {
+    require_once __DIR__.'/../Services/ResolutionFacts.php';
+    $quantity=$q['quantity'];$price=$q['price'];
+    if (!is_int($quantity)||$quantity<1||$retained<0||$retained>$quantity)
+        throw new InvalidArgumentException('service_reward_quantity');
+    if ($money===null||$retained===0||(!$perItem&&$retained!==$quantity)) return 0;
+    if (!$perItem) return achbotPromotionCreditAmount($price,$money);
+    $basis=$price-achbotServiceUnretainedAmount($price,$quantity,$retained);
+    if ($money['type']==='percent') return achbotPromotionCreditAmount($basis,$money);
+    $cap=$money['cap']??0;
+    $total=achbotPromotionRatio($money['amount'],$retained,1,PHP_INT_MAX);
+    if ($total===null) {
+        if ($cap>0) return $cap;
+        throw new DomainException('wallet_promotion_amount_out_of_range');
+    }
+    return achbotPromotionCreditAmount($basis,array_replace($money,['amount'=>$total]));
+}
 /** The installed coupon and automatic campaign use one price-saving
  * policy: floor percentage of current stage amount, fixed Toman, optional
  * ceiling. A positive cap is configured policy; 0 explicitly means none. */

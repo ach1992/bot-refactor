@@ -1256,7 +1256,9 @@ function achbotProviderRegistry(): array {
             'service_resolution_lock'=>'achbotPgServiceResolutionLock',
             'service_resolution_check'=>'achbotPgServiceResolutionCheck',
             'service_resolution_release'=>'achbotPgServiceResolutionRelease',
-            'service_auto_observe'=>'achbotPgServiceAutoObserve',
+            'service_subject_observe'=>'achbotPgServiceSubjectObserve',
+            'service_history_identity'=>'achbotPgServiceHistoryIdentity',
+            'service_history_target'=>'achbotPgServiceHistoryTarget',
             'service_auto_reserve'=>'achbotPgServiceAutoReserveLocked',
             'service_execution'=>['BUY'=>['prepare'=>'achbotPasarGuardBuyPrepareLocked',
                 'perform'=>'achbotPasarGuardBuyPerform','apply'=>'achbotPasarGuardBuyApplyLocked']]
@@ -1276,16 +1278,16 @@ function achbotProviderRegistryEntryValid($type,$adapter): bool {
         !is_array($adapter) || !is_string($adapter['label']??null) ||
         preg_match('/^[a-z][a-z0-9_.]+$/D',$adapter['label'])!==1) return false;
     $required=achbotProviderRequiredOperations();
-    if (array_diff(array_keys($adapter),array_merge(['label','import_lookup','import_adopt','service_target','service_checkout_pin','service_checkout_history','service_execution','service_finalization','service_account_lock','service_auto_observe','service_auto_reserve','service_resolution_lock','service_resolution_check','service_resolution_release'],$required))) return false;
+    if (array_diff(array_keys($adapter),array_merge(['label','import_lookup','import_adopt','service_target','service_checkout_pin','service_checkout_history','service_execution','service_finalization','service_account_lock','service_subject_observe','service_history_identity','service_history_target','service_auto_reserve','service_resolution_lock','service_resolution_check','service_resolution_release'],$required))) return false;
     foreach ($required as $operation)
         if (!is_string($adapter[$operation]??null) || !is_callable($adapter[$operation]))
             return false;
     // A registered paid service kind must have both execution and finalization.
-    foreach (['service_target','service_checkout_pin','service_checkout_history','service_account_lock','service_auto_observe','service_auto_reserve','service_resolution_lock','service_resolution_check','service_resolution_release'] as $operation)
+    foreach (['service_target','service_checkout_pin','service_checkout_history','service_account_lock','service_subject_observe','service_history_identity','service_history_target','service_auto_reserve','service_resolution_lock','service_resolution_check','service_resolution_release'] as $operation)
         if (array_key_exists($operation,$adapter) &&
             (!is_string($adapter[$operation]) || !is_callable($adapter[$operation]))) return false;
-    if (isset($adapter['service_auto_observe'])!==isset($adapter['service_auto_reserve']) ||
-        (isset($adapter['service_auto_observe']) && !isset($adapter['service_account_lock'],
+    if ((isset($adapter['service_subject_observe']) && !isset($adapter['service_account_lock'])) ||
+        (isset($adapter['service_auto_reserve']) && !isset($adapter['service_subject_observe'],$adapter['service_account_lock'],
             $adapter['service_execution']['RENEW'],$adapter['service_finalization']['RENEW']))) return false;
     foreach (['service_execution','service_finalization'] as $phase) if (array_key_exists($phase,$adapter)) {
         if (!is_array($adapter[$phase]) || !$adapter[$phase]) return false;

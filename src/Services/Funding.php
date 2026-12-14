@@ -122,7 +122,8 @@ function achbotServiceLocalTargetLocked(mysqli $db,int $userId,array $q,bool $is
 function achbotServiceReadLocked(mysqli $db,int $userId,int $operationId): array {
     $owner=achbotWalletLockOwnerLocked($db,$userId);
     $op=achbotProviderRow($db,'SELECT * FROM service_operations WHERE id=? FOR UPDATE','i',[$operationId]);
-    if ($op && !array_key_exists('resolution_kind',$op)) throw new RuntimeException('service_ownership_schema_invalid');
+    if ($op && (!array_key_exists('resolution_kind',$op) || !array_key_exists('successful_at_us',$op)))
+        throw new RuntimeException('service_ownership_schema_invalid');
     if (!$op || (int)$op['userid']!==$userId || (int)$op['user_row_id']!==$owner['id'])
         throw new RuntimeException('service_operation_owner');
     $payload=(string)$op['quote_payload'];

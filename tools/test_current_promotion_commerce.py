@@ -2,7 +2,7 @@
 """Real current Telegram admin/checkout routes, DB and financial journal.
 No production data, network, or legacy checkout engine."""
 from catalog_fixture import message as catalog_message
-from rich_presentation_fixture import visible_body
+from rich_presentation_fixture import visible_body, promotion_section_group
 from test_current_customer_groups import verify_groups
 from test_current_sales_campaigns import verify_campaigns
 from test_current_commercial_quote import verify_quotes
@@ -585,6 +585,9 @@ def main():
         def admin(**kw):return run('promotion_admin',actor=kw.pop('actor',9001),**kw)
         def next_button(r,suffix):return next(x for x in buttons(r) if x.endswith('_'+suffix))
         def guide(r,tail):
+            group=promotion_section_group(tail)
+            if not any(x.endswith('_'+tail) for x in buttons(r)) and group and any(x.endswith('_'+group) for x in buttons(r)):
+                r=guide(r,group)
             target=next((x for x in buttons(r) if x.startswith(('promoG_','promoSC_')) and x.split('_',2)[2]==tail),None)
             assert target is not None,(tail,buttons(r),r)
             return admin(callback=target)
@@ -625,7 +628,9 @@ def main():
             r=guide_home(r)
             if working().get('commercial_session'):
                 if name in ('title','segments','code'):
-                    return r,next_button(r,{'title':'section_name','segments':'section_eligibility','code':'section_code'}[name])
+                    tail={'title':'section_name','segments':'section_eligibility','code':'section_code'}[name]
+                    if not any(b.endswith('_'+tail) for b in buttons(r)):r=guide(r,promotion_section_group(tail))
+                    return r,next_button(r,tail)
                 section=next(k for k,fields in {
                     'copy':['publictitle','publicdescription'],'benefits':['money','volume','days'],
                     'scope':['routes','servers','categories','plans'],'schedule':['start','end'],
@@ -751,7 +756,7 @@ def main():
         assert run('promotion_domain')['events']==[['typed_domain',True]]
         cases.append('typed_promotion_commands_actor_instance_revision_replay_and_role')
         home=admin(callback='promoHome')
-        assert set(buttons(home))=={'discount_codes','promoList_campaign_0','promoList_gift_0','promoList_topup_0','promoList_segment_0','promoList_report_0','promoDrafts_0','managePanel','broadcastRootMarketing'},home
+        assert set(buttons(home))=={'discount_codes','promoList_campaign_0','promoList_gift_0','promoList_topup_0','promoList_reward_0','promoList_segment_0','promoList_report_0','promoDrafts_0','managePanel','broadcastRootMarketing'},home
         assert not buttons(admin(actor=2003,callback='promoEdit_campaign_0'))
         # A valid maximum-length public value must remain fully inspectable and
         # editable. Search keeps the original predicate and message budget.
@@ -805,7 +810,14 @@ def main():
             value=body(r)
             return visible_body(value) if isinstance(value,dict) else html.unescape(re.sub(r'<[^>]*>','',value))
         r=open_edit('campaign')
-        assert catalog_message('payment.promotions.guide_no_gift') in visible(r) and catalog_message('payment.promotions.guide_no_expiry') in visible(r) and 'تنظیم نشده' in visible(r),r
+        # Compact overview shows the missing benefit and end date; the
+        # full optional terms are deliberately owned by their settings.
+        assert catalog_message('payment.promotions.benefit_missing') in visible(r) and catalog_message('payment.promotions.guide_no_expiry') in visible(r),r
+        r=guide(r,'section_benefits')
+        assert catalog_message('payment.promotions.guide_no_gift') in visible(r),r
+        r=guide_home(r);r=guide(r,'section_copy')
+        assert visible(r).count(catalog_message('payment.campaigns.copy_unset'))==2,r
+        r=guide_home(r)
         long=('توضیحات <ویژه> & بستهٔ اینترنت پاییزی. '*200)[:4096]
         r=field(r,'publicdescription',long)
         r,target=guide_open(r,'publicdescription');r=admin(callback=target)
@@ -1033,6 +1045,117 @@ def main():
         sql(f"DELETE FROM discounts WHERE id={dependency}")
         cases.append('read_only_unavailable_proposed_group_keeps_saved_result')
         cases.append('segment_dependency_archive_restore_and_stale_revision')
+        # Author both typed commercial domains through the actual Telegram
+        # editor. The draft stays a draft; no eligible count is fabricated.
+        r=open_edit('campaign')
+        r=field(r,'title','Exact subject conditions fixture')
+        r=field(r,'money','10')
+        r=field(r,'routes','renew,auto_renew')
+        r=guide(guide(r,'section_subject'),'field_subject')
+        assert not any(b.endswith('_check_user') for b in buttons(r))
+        r=guide(r,'group_all')
+        r=guide(guide(guide(r,'metric_add'),'metric_category_commercial'),'pick_subject_before_end')
+        r=guide(guide(guide(r,'metric_add'),'metric_category_commercial'),'pick_subject_remaining_volume')
+        r=guide(r,'pick_at_least');r=admin(text='۵۰۰MB')
+        r=guide(guide(guide(r,'metric_add'),'metric_category_commercial'),'pick_subject_continuous')
+        r=guide(r,'pick_at_least');r=admin(text='30d')
+        r=guide(guide(guide(r,'metric_add'),'metric_category_commercial'),'pick_subject_activity')
+        for action in ('rich_measure','rich_pick_streak','rich_metrics','rich_pick_success_manual_renew',
+                'rich_pick_success_auto_renew','rich_done','rich_operator','rich_pick_at_least','rich_value'):
+            r=guide(r,action)
+        r=admin(text='3')
+        for action in ('rich_break_metrics','rich_pick_success_volume','rich_done',
+                       'rich_subject_admission','rich_subject_before_end','rich_subject_continuous','rich_subject_reset_on_end','rich_confirm'):
+            r=guide(r,action)
+        r=guide(guide(guide(r,'metric_add'),'metric_category_commercial'),'pick_subject_topup_activity')
+        for action in ('rich_measure','rich_pick_sum','rich_operator','rich_pick_at_least','rich_value'):
+            r=guide(r,action)
+        r=admin(text='100000')
+        r=guide(r,'rich_confirm')
+        expected_subject={'kind':'all','conditions':[
+            {'kind':'subject_before_end','value':True},
+            {'kind':'subject_remaining_volume','operator':'at_least','value':524288000},
+            {'kind':'subject_continuous','operator':'at_least','value':2592000},
+            {'kind':'subject_activity','identity':'reference','continuous':True,'reset_on_end':True,
+             'admission':{'kind':'subject_before_end','value':True},
+             'value':{'kind':'activity','measure':'streak','metrics':['success_manual_renew','success_auto_renew'],
+                      'operator':'at_least','value':3,'break_metrics':['success_volume']}},
+            {'kind':'subject_topup_activity','value':{'kind':'activity','measure':'sum','metrics':['credited_topup'],
+                      'operator':'at_least','value':100000}}]}
+        assert working()['draft']['config']['subject_conditions']==expected_subject,working()
+        r=guide_home(guide(r,'return'))
+        r=guide(guide(r,'section_transaction'),'field_transaction')
+        r=guide(guide(guide(r,'metric_replace'),'metric_category_commercial'),'pick_transaction_price')
+        r=guide(r,'pick_at_least');r=admin(text='100')
+        expected_transaction={'kind':'transaction_price','operator':'at_least','value':100}
+        assert working()['draft']['config']['transaction_conditions']==expected_transaction,working()
+        r=guide_home(guide(r,'return'));r=guide(r,'preview')
+        assert any(b.endswith('_confirm') for b in buttons(r)),r
+        assert catalog_message('payment.promotions.commercial_subject') in preview_text(r) or any(b.startswith('promoCP_') for b in buttons(r)),r
+        r=guide(r,'preview_back')
+        assert working()['draft']['config']['subject_conditions']==expected_subject
+        assert working()['draft']['config']['transaction_conditions']==expected_transaction
+        r=campaign_discard(r)
+        assert sql("SELECT COUNT(*) FROM discounts WHERE title='Exact subject conditions fixture'")=='0'
+        cases.append('actual_typed_subject_transaction_editor_draft_preview_and_discard')
+        # Presets use the actual draft editor and remain editable. Linking
+        # an inactive campaign is descriptive, not an eligibility condition.
+        linked=campaign('Preset linked campaign',rule_config(['standard']),amount=10,active=0)
+        before=sql("SELECT COUNT(*) FROM discounts")
+        r=open_edit('reward');r=admin(text='Editable renewal preset fixture')
+        r=guide(guide(r,'section_benefits'),'field_pattern')
+        r=guide(guide(r,'pattern_presets'),'pattern_preset_renew_every')
+        c=working()['draft']['config']
+        assert c['routes']==['renew','auto_renew'] and c['benefit_pattern']['history']['identity']=='reference',c
+        assert c['benefit_pattern']['cadence']=={'kind':'every','interval':3},c
+        r=guide(guide(r,'pattern_edit_0'),'pattern_compact');r=admin(text='3 | 12500')
+        assert working()['draft']['config']['benefit_pattern']['tiers'][0]['effects']['money']=={'type':'amount','amount':12500},working()
+        r=guide(r,'pattern_every');r=admin(text='4')
+        assert working()['draft']['config']['benefit_pattern']['cadence']['interval']==4,working()
+        r=guide_home(guide(r,'return'))
+        r=guide(guide(r,'section_link'),'field_campaignlink')
+        r=guide(r,'toggle_'+str(linked));r=guide(r,'confirm_selection')
+        assert working()['draft']['config']['campaign_id']==linked,working()
+        r=guide(r,'field_campaignlink');r=guide(r,'toggle_'+str(linked));r=guide(r,'confirm_selection')
+        assert 'campaign_id' not in working()['draft']['config'],working()
+        r=guide(r,'field_campaignlink');r=guide(r,'toggle_'+str(linked));r=guide(r,'confirm_selection')
+        r=guide_home(r);r=guide(r,'preview')
+        assert any(b.endswith('_confirm') for b in buttons(r)),r
+        r=guide(r,'preview_back');r=campaign_discard(r)
+        assert sql("SELECT COUNT(*) FROM discounts")==before
+        assert sql("SELECT COUNT(*) FROM discounts WHERE title='Editable renewal preset fixture'")=='0'
+        cases.append('actual_editable_reward_preset_and_optional_campaign_association')
+        # Persist and reopen the same guided reward preset, including its
+        # optional descriptive association; edits preserve program identity.
+        r=open_edit('reward');r=admin(text='Persisted renewal preset fixture')
+        r=guide(guide(r,'section_benefits'),'field_pattern')
+        r=guide(guide(r,'pattern_presets'),'pattern_preset_renew_every')
+        r=guide(guide(r,'pattern_edit_0'),'pattern_compact');r=admin(text='3 | 12500')
+        r=guide(r,'pattern_every');r=admin(text='4')
+        r=guide_home(guide(r,'return'))
+        r=guide(guide(r,'section_link'),'field_campaignlink')
+        r=guide(r,'toggle_'+str(linked));r=guide(r,'confirm_selection')
+        r=guide_home(r)
+        expected=working()['draft']['config']
+        r=save(r)
+        rid=int(sql("SELECT id FROM discounts WHERE title='Persisted renewal preset fixture' AND rule_mode='reward'"))
+        saved=json.loads(sql(f"SELECT rule_config FROM discounts WHERE id={rid}"))
+        assert saved['benefit_pattern']==expected['benefit_pattern'] and saved['campaign_id']==linked,saved
+        r=open_edit('reward',rid)
+        assert working()['draft']['config']['benefit_pattern']==saved['benefit_pattern'],working()
+        r=guide(guide(r,'section_benefits'),'field_pattern')
+        r=guide(r,'pattern_every');r=admin(text='5')
+        r=guide_home(guide(r,'return'))
+        r=guide(guide(r,'section_link'),'field_campaignlink')
+        r=guide(r,'toggle_'+str(linked));r=guide(r,'confirm_selection')
+        r=guide_home(r);r=save(r)
+        saved=json.loads(sql(f"SELECT rule_config FROM discounts WHERE id={rid}"))
+        assert saved['benefit_pattern']['cadence']['interval']==5 and 'campaign_id' not in saved,saved
+        assert sql(f"SELECT COUNT(*) FROM discount_redemptions WHERE discount_id={rid}")=='0'
+        assert sql("SELECT COUNT(*) FROM discounts WHERE title='Persisted renewal preset fixture'")=='1'
+        sql(f"UPDATE discounts SET is_active=0 WHERE id={rid}")
+        cases.append('actual_reward_preset_persistence_reopen_and_edit')
+
         # One representative commercial projection covers the complete
         # policy, including literal long text and all reference dimensions.
         # Use real guided route entry, not a parallel renderer or test writer.

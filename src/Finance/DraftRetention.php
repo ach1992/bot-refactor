@@ -45,7 +45,7 @@ function achbotDraftRetentionEligible(array $pay): bool {
 /** Read only source-owned context and scope payload plus necessary identity
  * dimensions. The same positive evidence classifier owns both paths. */
 function achbotDraftRetentionPreviewColumns(): string {
-    return "p.id,p.updated_at,p.hash_id,p.type,p.day,p.volume,p.price,p.plan_id,p.server_id,p.order_id,
+    return "p.id,p.user_id,p.updated_at,p.hash_id,p.type,p.day,p.volume,p.price,p.plan_id,p.server_id,p.order_id,
         p.agent_count,p.request_date,p.draft_expires_at,p.description,p.provider_snapshot,p.addon_scope_snapshot,p.checkout_draft_context,
         (".achbotDraftRetentionPredicate().") AS candidate,
         (SELECT COUNT(*) FROM users u WHERE u.userid=p.user_id) AS owner_count,

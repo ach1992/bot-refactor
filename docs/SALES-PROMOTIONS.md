@@ -3,11 +3,18 @@
 The current source extends the existing discount and Wallet-first contracts
 ([product specification](PROJECT-SPEC.md), #252 and #236). Use the
 administrative hub «فروش و بازاریابی» with coupons, campaigns, customer groups, advertising,
-reports and saved drafts. Campaign, coupon, Wallet gift, recharge bonus and customer-group editors share the explicit-save working-draft
+reports and saved drafts. Campaign, coupon, Wallet gift, recharge bonus, service-success reward and customer-group editors share the explicit-save working-draft
 foundation: private working state is separate from the durable snapshot.
 Only explicit save or final confirmation writes a draft. Back from a dirty
 editor requires confirmation; resuming a saved draft does not replace its
-stored revision until save or apply. Other promotion modes retain their existing interaction. All modes use the same actor-bound draft owner.
+stored revision until save or apply. All modes use the same actor-bound draft owner.
+The compact commercial editor shows the effective benefit, conditions,
+schedule and primary actions first. Conditions, timing/allowances and
+advanced settings are grouped; all previously supported fields remain
+reachable. Unset subject/transaction conditions do not impose an additional
+predicate, and a descriptive campaign association is not eligibility.
+The complete approval projection retains authored terms, including large
+literal copy and referenced groups, with the existing Rich paging owner.
 See [commercial promotion upgrade reconciliation](SALES-CAMPAIGN-UPGRADE.md) for the
 manual transition of retired eligibility and coupon scope before upgrade.
 Preview captures the proposed definition and referenced group revisions;
@@ -22,6 +29,69 @@ original operations, reservations and adjustment evidence. Editing or
 pausing is never a modification of an issued invoice or funded service.
 
 ## Configure a campaign
+
+Campaign drafts can contain ordered, optional message stages. The same
+advertising composer owns content, audience, purpose and tracking; the
+campaign stage editor adds exact dates or signed offsets from campaign
+start/end and an admission grace period. A reminder can reference an
+earlier stage's acknowledged delivery and require no historical consumption
+of this campaign. Holds do not count as consumption, while restored uses
+still count as historical consumption. Optional conditions independently
+test no successful selected service operation since the actual Telegram ACK
+and current customer membership/capacity for this campaign (not a checkout
+quote or a reservation). The reminder uses the same verified original
+operation identity, quote, funding and resolution evidence as commercial
+success history, including manual and automatic renewal. Compare the
+original successful_at_us to the retained actual ACK; same-second ordering
+is unknown. A verified legacy full success without an exact instant can
+only be ordered by strict admission/terminal-record bounds, never by
+treating updated_at as the success instant. Unbound paid-looking receipts,
+invalid evidence and unresolved funded operations are unknown; confirmed
+partial retention, refunds, cancellation and unfunded drafts are not full
+successes. Compacted missing ACK evidence is not known zero. Conditions
+use the shared tree; unknown evidence does not establish a positive match.
+
+Private preview and saving never enqueue customer messages. Final campaign
+confirmation materializes linked automation templates in the same transaction;
+the native automation scheduler admits a one-shot occurrence and freezes its
+audience using the actual prerequisite occurrence, not the template ID.
+A stage can wait for a prerequisite until its grace expires. Editing an
+unadmitted stage's grace or prerequisite condition reconciles its pending
+evaluation with the revised window; the original occurrence slot and pause
+state are preserved. Manual campaign
+pause gates future admissions; permanent end stops future stages. Natural
+commercial expiry alone does not stop a separately scheduled post-end message.
+The campaign timeline distinguishes admission and delivery progress from
+complete, partial or unknown delivery using the native outcome projection,
+including compacted aggregates. It links to native automation details.
+Preview shows
+Tehran resolved dates (estimates for activation-relative anchors), elapsed
+dates and after-expiry offer warnings without adding an admission restriction.
+Cleanup preview identifies dependent future stages and their affected
+occurrence IDs, with paging; the existing manual and automatic cleanup
+policy is unchanged. Copy-as-new selects stages (all selected initially),
+remaps included keys and flags omitted prerequisites for explicit review,
+without copying occurrence or financial history. Copy source confirmation
+includes the stage definition revisions. Independent condition automations
+retain known start-on-activation intent in their reviewed template and
+occurrence timing projection; legacy resolved dates are not guessed.
+
+The additive schema transition from v0.18.3 preserves the existing
+automation rows and adds nullable campaign association fields. The predecessor
+does not understand linked-stage snapshots, so automatic source rollback
+after this transition is not supported.
+
+The campaign detail action «کپی به پیش‌نویس جدید» opens a fresh, actor-private
+working definition using the existing campaign editor. No source rule, live
+quota, redemption, reservation or activation is changed. Authored benefits,
+customer copy, target and group references remain editable and are revalidated
+before confirmation. New campaign authoring retains the original configured
+quota and known relative scheduling intent in the campaign configuration;
+subsequent consumption is not a new original limit. Legacy rows without that
+provenance keep their resolved dates visible and require explicit quota entry,
+not an inferred initial total from remaining capacity. Past dates are flagged.
+Saving the new definition creates a draft only; final review and confirmation
+use the normal activation owner.
 
 - The administrative title is private; optional public title and description
   are displayed as literal customer copy for eligible offers. Catalogue
@@ -42,8 +112,54 @@ pausing is never a modification of an issued invoice or funded service.
   are accepted for numeric entry. Fractional
   results round downward. Unsupported or overflowing grants are ineligible;
   unlimited dimensions are not converted to finite allowances.
+- Optional benefit tiers: use **پلکان مزایا** in the same benefits
+  editor. Choose a current metric (stage price, order quantity, purchased
+  duration or purchased volume; recharge uses principal only) or a retained
+  verified activity measure. Historical bases use the shared activity form
+  for completed count, quantity, sum or streak, including the existing
+  period, scope, verified funding and applicable reset options. Service
+  tiers can use the same subscription or the verified top-up/continuous
+  consent anchor; customer-wide history is also available for recharge.
+  A numerical history basis has no separate Boolean comparison. By default
+  only retained verified events count. An optional candidate projects the
+  qualifying proposed action (service count, quantity or streak; recharge
+  count, principal sum or streak), without recording it as completed history.
+  Other pending operations never contribute; unknown evidence is not zero
+  or a guessed lower bound. Add/edit/delete threshold rows, and
+  optionally set a highest eligible metric value. Thresholds are inclusive, strictly ascending and unique.
+  Select exactly the highest reached row, never accumulate earlier rows.
+  Below the first threshold or above an authored ceiling, this rule offers
+  no benefit; ordinary purchase and other eligible rules remain available.
+  Row money accepts fixed Toman or integer percent and an optional cap;
+  service rows can also use the ordinary fixed/ratio unit grants and caps.
+  The existing rule-level monetary cap remains an additional ceiling.
+  Seconds/bytes use native exact thresholds, not rounded catalogue labels.
+  While tiers are selected, simple benefits are inactive; clearing the
+  tiers restores the editable simple configuration. Nothing is activated
+  by editing a draft or viewing an example. Campaign price precedes coupon
+  price, and units are based on the original purchased dimensions. The
+  original quote and recharge claim pin the chosen tier, exact metric
+  value and effects; admission revalidates the selected offer. Issued
+  terms and verified credits are not repriced or repeated after edits.
+  A historical tier uses the exact retained or candidate-inclusive value at
+  quote/admission; issued terms retain the original selected value.
+  Optional cadence selects one award, every N qualifying occurrences, or
+  exact authored milestones. Every N and exact milestones require a
+  candidate-inclusive history. An optional explicitly anchored fixed-length
+  cycle intersects the selected history period; without it the identity is
+  lifetime. Rolling history, edits to tier effects and pause/resume do not
+  reset a reserved or earned identity. Admission reserves the stable rule,
+  beneficiary, selected subject scope, cycle and milestone; completion earns
+  it, while terminal unearned cancellation releases it. Ordinary rule
+  capacity still follows the existing funding/restoration contract.
+  Recharge earns the identity on verified original principal even if
+  credit recovery remains pending. Post-success service Wallet cashback
+  uses the same cadence and verified history, including the projected
+  final net service debit for a spending-sum tier. Managed-subscription
+  quota and optional verified-item partial-delivery rewards reuse the
+  same journal. Cashback-specific progress and presets are tracked in the combined work item.
 - Routes: `standard`, `custom`, `renew`, `volume`, `day`, `auto_renew`
-  (campaign only); toggle each route or select all explicitly. Standard covers
+  (automatic renewal is supported by campaign and service-success reward, not coupon); toggle each route or select all explicitly. Standard covers
   ordinary and representative single/bulk buys. A paid add-on may grant
   a fixed bonus in the other dimension when the original authenticated
   PasarGuard observation establishes finite, representable entitlements.
@@ -146,7 +262,80 @@ A zero-price legitimate commercial confirmation does not create a fake
 debit. Wallet recharge, trials, manual grants and unrelated operations
 are not automatically promoted.
 
+## Target subscription and transaction conditions
+
+Campaigns and coupons can independently compose named customer groups,
+the exact subscription subject and the proposed transaction. The same
+condition tree supports AND, OR and NOT. In the optional subscription and
+transaction sections, the shared editor renders the typed values rather
+than a different eligibility engine. Their advanced structured input is
+the canonical JSON tree (not the customer-audience text grammar).
+
+`subject_conditions` includes ended/before-end, time/volume unlimited,
+remaining seconds/bytes, remaining time/volume percentage, current
+auto-renew opt-in, uninterrupted consent duration and consent since an
+explicit instant. `transaction_conditions` includes quantity, original
+stage price in toman and finite original purchased seconds/bytes (before
+unit gifts). Numeric leaves use the existing at-least, at-most, exactly
+and between operators; the same optional negation preserves UNKNOWN.
+The Boolean leaves have an explicit true/false value. Transaction scope
+is the particular proposed purchase or managed action, never the
+customer's unrelated orders. These rules share the actual quote,
+coupon and first-admission evaluation, including the existing price
+stages and immutable original quote. A selected benefit that becomes
+invalid before admission requires reconfirmation, not silent repricing.
+
+Transaction method and incoming network predicates use the existing method
+registry. For a service with method-dependent benefits the draft freezes
+a separate campaign/coupon alternative per registered choice, with the
+original base price and units. The existing selector shows each available
+choice's actual price and additional units; payment availability and phone
+policy are evaluated at that price. Choosing, changing or removing a coupon
+preserves nonqualifying ordinary alternatives. No unchosen offer reserves
+allowance. First admission locks and revalidates the selected alternative,
+seals the method/network, amount and unit grants in the original operation,
+and creates only the actual selected receipt or internal Wallet debit.
+A stale chosen offer requires reconfirmation; issued receipts retain their
+original terms. A zero-price service uses the existing free confirmation,
+never a zero-value external receipt or a claim of external payment.
+Automatic renewal evaluates the proposed Wallet method. Unknown hosted
+incoming networks never satisfy network-dependent eligibility.
+
+Subject facts use the existing authenticated lifecycle and physical
+identity owner. Optional Native measurements occur outside the money
+transaction. The time percentage is available only from the original
+verified cycle and contiguous time-extension evidence described in
+[AUTOMATIC-RENEWAL-SAFETY.md](AUTOMATIC-RENEWAL-SAFETY.md).
+The exact current local consent may be evaluated without Native I/O.
+Bulk read-only commercial previews never fan out provider reads; missing
+live evidence makes the relevant quote conditional, and the audience
+count is not the number of eligible subscription/transaction combinations.
+Unknown conditions do not grant an optional benefit or prohibit the
+ordinary service. No new global renewal threshold or mandatory payment
+is introduced.
+
 ## Native read-only commercial quote and offer simulation
+
+The optional scenario action in «ارزیابی، پیش‌نمایش و اجرا» is available
+for service campaigns, coupons and service-success rewards from their
+revision-bound native preview. Enter an actual customer and relevant local
+plan/order/offer, quantity or custom units, with an optional payment choice
+and explicit coupon. Ordinary and prospective observations compare the
+existing payable amount, per-item effective units, conditional reward and
+payment-method evidence. Results identify the selected local request and
+distinguish add-on increments from a subscription's total entitlement;
+unlimited renewal volume is not displayed as zero. Coupon outcomes are
+shown without exposing the entered code, and conditional candidates are
+not represented as definite applications. Missing live or historical facts
+remain unknown; a conditional price is not a payable promise. Wallet
+sufficiency and additional phone actions are displayed as such. Returning
+to confirmation revalidates the original preview. A stale preview returns
+to the working editor (or saved detail for a resume approval), invalidates
+the old approval, and requires a fresh preview. Evaluation changes only private conversation navigation, not
+saved drafts, allowance, rule state, service or Wallet balances.
+Wallet gift and recharge rules continue to use their own amount/principal
+and approval workflows; a service quotation is not a simulation of Wallet
+credit.
 
 The trusted application adapter can import
 `src/Finance/CommercialQuote.php`. It exposes the following PHP read
@@ -154,14 +343,17 @@ contract; this is not a public HTTP endpoint, an admission token, a new
 database or a separate pricing service. The caller supplies an authorized
 bot-instance connection and its trusted primary administrator identity.
 The normal checkout keeps ownership of all writes, reservation and
-admission-time validation.
+admission-time validation. There is no separate commercial HTTP or CLI
+pricing contract in this repository: the existing payment API reconciles
+receipts, and the existing CLI manages updates or storage migration. Future
+trusted adapters consume this same read contract rather than a second engine.
 
 - `achbotCommercialQuoteRead($db, $primary, $request, $scenario = null,
   $configuration = null)` returns one observed quote.
 - `achbotCommercialQuoteVisit($db, $primary, $requests, $visit,
   $scenario = null, $configuration = null)` streams an iterable of
   requests to a callback and returns counts. It shares one consistent
-  read-only SQL snapshot and the active campaign lookup, reuses immutable
+  read-only SQL snapshot and the active campaign and reward lookups, reuses immutable
   observed campaign definitions, ordering, hold totals and normalized
   payment configuration within the snapshot. Internal work pages share
   native audience selection, unique owner reads, indexed allowance
@@ -199,7 +391,14 @@ mode and configured rates. Renewal and automatic renewal use the
 customer-owned `order_id`; the `day` and `volume` routes also need
 the exact configured `offer_id`. `coupon_code` is optional and
 explicit; the engine never silently searches for the best coupon and
-automatic renewal cannot apply one.
+automatic renewal cannot apply one. An optional proposed
+`payment` object has the registry `method` and explicit `network`
+(string or null), for example `{"method":"manual_usdt","network":"TRC20"}`.
+Without that choice, method-dependent offers remain conditional when they
+can change the outcome. With it, the same rule evaluation selects the
+choice-specific price/units and reports `payment.selected` and
+`payment.selected_availability`; this never proves actual settlement.
+Automatic renewal accepts only its internal Wallet choice.
 
 The response includes `observed_at`, `evaluated_at`, `ordinary`
 and optionally `prospective`. Each result distinguishes:
@@ -248,6 +447,21 @@ Actual checkout/admission still obtains its required authenticated evidence
 and revalidates all current policies. The read contract does not require
 a separate provider check by the CRM.
 
+The service-success reward is evaluated after the selected campaign and
+explicit coupon, on the final candidate net debit and original purchased
+units. It uses the same priority, stacking, typed history/tier, quota and
+eligibility owners as Checkout. The response adds `reward`,
+`reward_qualification` (`none`, `known_under_stated_terms` or
+`conditional`), `rewards_considered` and `reward_conditional_reasons`.
+A selected reward reports `maximum_reward_toman`, `net_debit_basis_toman`,
+`delivery` (full operation or per verified item) and
+`credit_status: not_earned`. This is an observed conditional benefit,
+never a reservation, successful operation or Wallet credit. A missing
+payment choice or target/history evidence can make reward selection
+conditional without making the payable price unknown. When the price
+itself is conditional, a relevant reward depending on the resulting
+commercial terms also remains conditional.
+
 A prospective campaign is supplied as an optional scenario; for example:
 
 ```json
@@ -282,14 +496,17 @@ The observation resolves its reachable saved-group definitions once.
 `prospective_group_revisions` records their actual revisions (null for
 unavailable dependencies); the scenario revision binds both named and
 transitive prospective group evidence.
-A new campaign has no persisted ID: when priorities tie, the scenario
+A service-success reward scenario uses `mode: "reward"` and the same native terms,
+including the shared optional benefit pattern. A new campaign or reward has no persisted ID: when priorities tie, the scenario
 assumes it sorts after existing rules. Optional future `evaluation_at`
 uses current observed facts with hypothetical time, not a future
 database snapshot or guarantee of eligibility.
 
 Ordinary and prospective prices are independently evaluated at the same
 instant with the same current inputs. `incremental_saving_toman` is null
-when either final amount is unknown. Once the shared offering and
+when either final amount is unknown. `incremental_maximum_reward_toman`
+compares the potential maximum rewards, not Wallet credits; it is null when
+either reward selection is conditional or unavailable. Once the shared offering and
 customer facts are resolved, an unavailable ordinary rule does not
 prevent independent evaluation of the proposed terms, or vice versa.
 A failed shared base remains unavailable or ineligible on both sides.
@@ -477,14 +694,142 @@ A rolling period uses seconds; an absolute period uses inclusive Unix
 seconds. Historical server/plan scope refers to the original recorded
 identities; category scope uses the current category of the original plan,
 not a fabricated historical category snapshot. Wallet credits are separate
-from service expenditure. Promotion history distinguishes consumed,
+from service expenditure. The existing `topup` metric retains its recorded
+invoice-history meaning. Choose `credited_topup` in the same activity
+editor when an actual recharge is required: only the original principal,
+verified against the admitted invoice, original credit link and Wallet
+journal, contributes. Its time is the actual journal credit instant (UTC),
+not the invoice request date. Gifts, top-up bonuses, transfers, staff
+adjustments and uncredited invoices do not contribute. A legacy paid-looking
+invoice without verifiable original evidence is unknown, not a proven credit
+or a proven zero. The same verified receipt source also provides
+`credited_payment`: actual external credits, including direct-checkout
+receipts, independently of later service completion. Internal Wallet
+funding, promotional credits, and gift/transfer entries are not external
+payments. A credit event and a successful service are separate facts;
+do not aggregate overlapping representations as though they were two
+payments. The existing activity editor supports optional `payment`
+scope for `credited_topup` or `credited_payment` alone, with method and
+incoming-network choices from the payment registry. Each selected set is
+OR; method and network sets combine with AND. A manual receipt's network
+comes from its validated original pinned intent. A hosted merchant payout
+currency is not the customer's incoming chain. Unobserved network or
+unverified original evidence stays UNKNOWN; a known mismatching method
+excludes the event. Actual credit time and nominal credited amount retain
+the existing proof semantics. A top-up rule can also combine current
+principal, selected receipt method and incoming network using the shared
+transaction condition tree (including nested AND/OR/NOT). The selector
+advertises the reward for the actually available alternatives; a common
+reward keeps the ordinary compact presentation. No allowance is held at
+preview. At admission the selected alternative is re-evaluated under the
+owner and rule locks, only its original reward is retained, and the
+original invoice and held claim are issued atomically. Changed selected
+terms require a fresh quote; unrelated choices with unchanged terms
+remain available. The payment-bound reward verifies the original receipt
+method/network, not a subsequently configured destination or an assumed
+hosted incoming chain. Settlement/recovery uses the original principal
+and held claim exactly once. These conditions do not restrict access to
+payment methods. Neither credit-history measure supports service-target
+scope. Direct method-specific service pricing is described above;
+post-success service payout is distinct from the original price.
+The same activity editor also offers verified full-original success:
+`success_buy`, `success_manual_renew`, `success_auto_renew`,
+`success_volume` and `success_time`. Each original service operation
+contributes at most once, independently of the original receipt or message
+delivery. Manual and automatic renewal can be selected separately or together.
+Only full completion without administrative partial/refund resolution and
+with a valid original quote, current owner and original debit binding
+contributes. Zero-price successes count without a synthetic debit.
+Amounts are verified net original service spending; purchase quantity is
+the original full quantity. Time windows use the retained UTC full-success
+instant (at the existing seconds resolution), not request, update or
+message ACK time. An older complete original can prove all-time count and
+amount without proving its exact success time. Unbound paid-looking legacy
+receipts and contradictory originals are unknown, not successful or zero.
+Known partial, refunded, cancelled and nonfinal operations are excluded.
+Full-success metrics also accept a payment scope with registry methods,
+incoming networks and funding origins (direct receipt, Wallet, automatic
+renewal, or zero-price confirmation). The original completed checkout
+must match its sealed quote and original funding proof. An external
+receipt qualifies only if its verified credit actually funded that
+operation; a later credit, an earlier recharge, or a receipt with an
+unfunded/cancelled target does not attribute a successful service to a
+gateway. Manual Wallet checkout is distinct from automatic renewal.
+A zero-price success has no monetary method, even when it was confirmed
+using the Wallet action. Missing or conflicting original funding proof
+is unknown for scoped history, not absence. Unscoped full-success history
+does not require this additional proof or load the payment joins.
+Verified activity also supports consecutive-success history (`streak`) and
+optional calendar filters. Choose an explicit IANA time zone, optional ISO
+weekdays, and an optional half-open local time window; overnight hours
+belong to the starting day, including across daylight-saving transitions.
+The selected operation types, scope, and historical period define the
+event stream. A proven success outside the selected payment or calendar
+conditions breaks the consecutive suffix; a failed or partial operation
+does not become a success. Optional maximum elapsed gap applies both
+between successes and to the observation or historical period end.
+Actual credit/completion instants determine ordering; equal instants use
+the original durable operation identity. Missing chronological evidence
+does not prove a streak. Known later breaks may resolve uncertainty from
+earlier positioned events; an unpositionable possible event remains
+unknown. Explicit successful reset metrics can extend the verified service
+stream without counting those events: for example, an automatic-renewal
+streak may explicitly reset on manual renewal. They use the same subject,
+scope and period boundary; nonmatching other subscriptions are excluded.
+These metrics are disjoint from the qualifying metrics, and do not turn
+failed/partial/uncertain attempts into proven breaks. Ordinary counts
+remain cumulative, independent of streak breaks.
+The optional subscription-only `reset_on_end` policy additionally resets
+the suffix to zero when the current authenticated entitlement has ended
+by time or quota. A retained ended admission within the selected verified
+success/reset stream resets the preceding suffix before that operation;
+a successful qualifying operation can start a new suffix. Unknown end
+evidence cannot prove uninterrupted history. Read-only previews without
+Native evidence retain conditional terms when that uncertainty matters.
+A proven current opt-out excludes all historical continuous-consent
+anchors, even if an older event has no usable timestamp. This is optional
+benefit eligibility, not a new renewal or purchase restriction.
+
+Subscription conditions can also evaluate verified managed-service history
+for the current owner and exact subscription. The reference scope requires
+both the original local reference and the verified physical incarnation;
+physical scope may include another reference to that same incarnation for
+the same owner. The provider owns canonical incarnation comparison;
+current credentials, labels, aliases and mutable endpoints are not identity.
+Optional historical admission predicates use immutable entitlement evidence
+from the successful operation (for example, renewal before expiry or quota
+exhaustion). Continuous opt-in since a historical success uses the current
+reference's exact consent clock; it cannot be inferred across physical
+aliases. Missing evidence remains unknown. Read-only quotes perform no
+Native requests, and definitive admission reuses the same activity reader
+with the locked current target.
+
+The subscription top-up continuity condition reuses verified Wallet top-up
+activity. Its count, sum, interval or streak concerns the original credited
+principal, filtered by the same payment, calendar and period predicates.
+For each credit, compare its immutable Wallet journal posting instant to
+the currently owned exact reference's uninterrupted consent interval.
+An invoice created earlier does not disqualify a later credit; an uncredited
+receipt, direct service funding, unrelated Wallet debit or migrated consent
+observation after the credit cannot prove the condition. Opt-out/re-enable
+starts a new consent interval. The normal service remains available without
+the optional benefit. This condition neither reserves nor earmarks funds.
+
+Do not select the historical and verified representation of the same
+operation type in one measure; compose separate conditions if needed.
+Existing history and sales reporting semantics are unchanged.
+Promotion history distinguishes consumed,
 ever-consumed and restored redemptions; advertising uses acknowledged
 Telegram delivery, not message reading. Missing or compacted evidence
 is not a proven zero. A locally date/status-valid subscription
 is not a live provider-quota claim. Saved definitions have content-bound
 revisions and stale edits are rejected. Existing audience meanings in
 coupons, gateway eligibility and broadcasts are preserved. Group detail
-lists referencing rules and draft/automation dependencies. Opening an
+lists referencing rules and draft/automation dependencies, including
+campaign-linked stages with their captured and current direct/transitive
+group references. Future linked stages remain future even after natural
+campaign expiry; private drafts are counted once without exposing actor,
+title or content. Opening an
 advertising dependency preserves the group's originating list/search cursor
 and dependency page in the actor's temporary navigation state, including
 while editing its draft, including staged future automation edits. A
@@ -549,6 +894,16 @@ gain retrospective marketing classification. The Package 4 cutover retires
 obsolete unadmitted legacy drafts rather than migrating them into the new editor.
 
 ## Broadcasts and notifications
+
+The same copy-to-new-draft action is available on independent dispatch and
+automation details (including retained history). An automation copy takes the
+current authored template and schedule; an occurrence copy takes that
+occurrence's locally recorded content and configuration, not a later template
+or remote message readback. It never carries delivery history, attributed
+operations, previous recipients, confirmation identity or tracking tokens into
+the new definition. Missing legacy audience/purpose or original scheduling
+evidence remains unresolved for review; no automatic send or live rule change.
+The existing actor-private composer owns editing, saving and confirmation.
 
 The shared actor-private working composer opens without a durable draft or
 dispatch. It edits title, original content, audience, purpose, delivery mode,
@@ -752,7 +1107,10 @@ one redemption per customer, and credit the existing Wallet without
 manufacturing a sale, service or payment. Both credit kinds are fungible.
 A recharge reward uses the original nominal amount (not a bank transfer
 suffix), with either a fixed amount or a floored percentage and optional
-cap. Only one eligible reward is selected by priority; it is not stacked.
+cap, or the shared highest reached current-principal or retained verified
+history tier. Historical recharge sums use the verified original credited
+principal, not prior promotional credits. Only one eligible reward is
+selected by priority; it is not stacked.
 No-reward checkout presentation stays unchanged apart from explicitly
 approved profile navigation.
 
@@ -782,14 +1140,129 @@ Current whole-rule capacity is separate from the filtered journal.
 Inconsistent original evidence is unknown, not a confirmed zero-value
 credit or a proven sale.
 
+## Service-success Wallet rewards
+
+The reward rule (`rule_mode=reward`) shares the commercial condition,
+scope, schedule, priority, tier and cadence editor. It selects one
+eligible reward after the original campaign/coupon price and agency
+pricing are resolved. Fixed Toman and floored percentage rewards may use
+an explicit cap; the financial base is the final original service debit,
+not the external receipt amount or Wallet top-up. Stacking with an
+immediate benefit is explicit in the reward rule. Method-bound offers
+use the existing payment selector and the chosen original receipt;
+a nonexistent zero-price external receipt never qualifies.
+
+A displayed promise is not a ledger credit. Admission revalidates its
+exact sealed rule revision, tier, beneficiary and scope, and reserves
+the existing redemption journal entry. No claim is created for an
+unselected offer. Normal funding does not consume the reward; full
+verified service success earns the stable award identity. The separate
+local settlement transaction verifies the original operation, exact
+debit and payment binding, posts one `wallet_service_reward` movement
+keyed by its original redemption, consumes allowance and stages the
+existing outbox notification. A post-success credit failure or Wallet
+overflow leaves the earned claim available for payment-maintenance
+recovery without repeating Native service work. Unfunded cancellation,
+definitive failure and nonqualifying terminal resolution release the
+unearned hold. Full original success is the default. With the explicit
+`reward_delivery=per_item` rule option, verified retained BUY items can
+earn a reward on terminal partial resolution. The original tier and cap
+remain pinned; fixed amounts multiply by the retained item count and
+percentages use the exact retained allocated debit after the proven
+refund. The cap and allowance apply once per original operation, not once
+per item. The sealed quote preserves the maximum promise; the existing
+redemption amount records the exact earned amount in the terminal
+transaction. Missing or inconsistent original evidence cannot earn a
+partial reward. Partial resolution does not become a full-success event
+in the historical qualification stream. Actual credit is independently
+recoverable after resolution, without repeating the service or refund.
+
+An optional `subject_limit` on campaign, coupon or reward rules limits
+managed renewals and extensions for each beneficiary and verified physical
+subscription incarnation, independently of whole-rule and customer
+allowances. Held and consumed journal entries count; released and restored
+entries do not. The verified original target identity, not a mutable
+subscription alias, determines the scope. Unset is unlimited, zero
+disallows the scoped offer, and insufficient identity evidence is not an
+empty usage history. New purchases continue to use the whole-rule and
+customer allowances. This limits eligibility for the optional benefit,
+not ordinary service access.
+
+The read-only CommercialQuote reward projection uses the original selected
+post-discount basis and supports hypothetical reward rules without
+reserving or earning them. For a known candidate-inclusive count or streak,
+`reward_progress` is an optional conditional observation with verified
+count, next threshold and customer/subscription scope. It is suppressed
+when required facts, capacity, award identity or the common price are
+unavailable. No amount of progress guarantees a future payment or changes
+a sealed quote. The existing checkout card displays a common reward even
+for managed renewal or extension; method-specific promises remain beside
+the original choices. A verified deferred settlement may stage one
+customer outbox notice of the historical pending observation; later credit
+uses its own original Wallet movement and confirmation. A deferred notice
+never triggers another Native operation or a second credit. The existing
+payment maintenance tick rotates pending top-up and service credits by
+oldest recovery-order timestamp, initialized at claim creation (or at
+migration for existing rows) and advanced on each recovery attempt. Failed
+attempts remain eligible without blocking later claims or being permanently
+starved by new ones. This timestamp is not financial evidence, a retry delay
+or a new eligibility condition.
+
+The shared benefit editor supports guided threshold, fixed/percentage
+(or unit multiplier), cap and cycle-date/duration inputs with explicit
+row/cycle confirmation, cancel and removal. The advanced compact input
+uses the same typed row/cycle validation. A configured tier program owns
+the effective benefit; changing a row or its ceiling is not a second
+grant, and clearing the program restores the existing simple-term view.
+The highest eligible tier, the final threshold and its separate monetary
+cap remain distinct. Explicit cycle changes have the existing cycle
+identity semantics; ordinary rule edits do not reset earned history.
+Customer reward copy uses the selected rule's public title and literal
+description, and progress identifies the observed metric and scope.
+
+Editable draft presets use the same native pattern and condition tree
+(e.g. order-value/quantity, cumulative spend, first purchase/top-up,
+repeat or escalating same-subscription renewals, early streaks and
+continuous auto-renewal). Explicit template selection pre-fills sample
+routes and tiers; other fields are preserved and added subject conditions
+are AND-composed. No template is an activation or financial default.
+Coupon, gift, top-up and service reward rules may optionally retain
+`campaign_id` as a descriptive association to an existing campaign.
+It is not a second eligibility predicate and does not follow campaign
+pause/end. Customer agent/non-agent, original transaction quantity,
+price (including explicit zero), scope, stacking and method predicates
+remain the shared configurable eligibility controls; ordinary valid
+service is never restricted by the optional benefit.
+
+Reports distinguish reserved before success, earned but pending credit,
+actually credited, verified partial resolution, released and unknown
+evidence. Reward report date filters use original reservation time in the
+displayed Tehran time basis; current whole-rule allowance is separate
+from filtered historical amounts. No automatic clawback or retroactive payout.
+
 ## Upgrade and validation
 
-The consolidated fresh schema is canonical. Existing installations must
-select the transition by verified source, schema and data, not just the
-reported release label. The current storage transition is the coordinated
-v0.16.1 cutover; the earlier promotion and lifecycle transitions below are
-intermediate steps, not direct upgrades to the current schema. Use the
-matching private source checkout and review the applicable plans.
+The consolidated fresh schema is canonical for new installations. For
+routine updates use the next published Stable through the [Updater](UPDATER.md)
+and its release-owned adjacent transition. This combined campaign, condition
+and reward source declares v0.18.3 as its predecessor in
+[transition.json](../update/transition.json). The updater verifies the exact
+predecessor schema and stages the additive migration with the private recovery
+point. The existing runtime cannot interpret the new linked-stage and award
+evidence; source-only rollback is incompatible. Recover the verified matching
+database/runtime pair or follow the supported forward recovery path. Do not
+run the migration against a live installation outside the authorized update.
+
+### Historical migration reference
+
+The earlier promotion, lifecycle and coordinated v0.16.1 storage
+transitions below document historical intermediate states, not current
+upgrade commands or direct paths to the current schema. For a legacy
+installation, establish its actual source, schema, original data and
+conversion provenance and use the matching trusted intermediate release
+source, following [Updater adoption](UPDATER.md#adopt-a-trusted-installation).
+Never replay an earlier transition against a later or partially migrated
+database or use the fresh schema to replace an existing database.
 
 | Verified installed baseline | Applicable transition or review-only plan |
 | --- | --- |
@@ -803,7 +1276,7 @@ matching private source checkout and review the applicable plans.
 | Exact automatic-history schema, pre-customer-group working capacity | `python3 tools/customer_group_252_schema_plan.py` |
 | Exact pre-Package 4 canonical schema (SHA-256 `fbd234a29b130e7d55a7351be4e51cf037cf68a104c27ebc6b835bfd6762df82`) | `python3 tools/broadcast_252_schema_plan.py` |
 | Verified v0.16.1 source/schema and original data | [Coordinated storage cutover (#281)](CURRENT-STORAGE-HYGIENE.md#coordinated-v0161-cutover-281); review all three previews and guarded transitions together, not runtime-only. |
-| Already upgraded to the exact current canonical schema | No DDL replay; verify actual structure, data and conversion provenance (schema identity alone does not prove the data transition). |
+| Already at the intended transition's target schema | No DDL replay; verify actual structure, data and conversion provenance (schema identity alone does not prove the data transition). |
 
 The earlier applicable sequences must reach the exact pre-Package 4
 canonical schema before generating the broadcast cutover plan. That plan
@@ -965,3 +1438,54 @@ The retained token/entry and episode rows explain the smaller compressed
 reduction than the untracked fixture. It is not a production throughput
 claim or a reason to discard required evidence. Rerun:
 `python3 tools/benchmark_broadcast_storage.py --run-disposable --users 50000 --jobs 5 --tracked-automation --cleanup`.
+
+
+### Service lifecycle conditions
+
+The existing customer condition tree also supports `service_lifecycle`:
+select a current state or an evidenced historical event, a count
+comparison, optional service routes and original server/plan scope.
+Historical event filters use the retained original admission, ledger debit,
+full-success or operator resolution clock, as appropriate. A zero-price
+funding event or uncharged cancellation without a retained event clock is
+unknown for a time-window test; the mutable last-update timestamp is not
+a historical event. Partial retained purchases and explicit refunds are
+not full success, even if the original operation's stage is completed.
+Legacy unlinked paid-looking receipts and inconsistent ownership/ledger
+proof remain unknown. Evaluation is batched and read-only; the condition
+does not change service availability or trigger any service operation.
+
+### Payment lifecycle conditions
+
+`payment_lifecycle` uses the same customer condition tree and count
+comparisons. Scope is the original invoice's route, optional server/plan
+and category (for service invoices), and the actual pinned receipt method
+or network. It covers external receipts and clean unissued drafts;
+internal Wallet-funded purchases and automatic renewals belong to the
+service lifecycle, not to a fabricated external payment.
+
+Current states include awaiting payment or receipt, review, uncertain or
+invalid receipt, hosted waiting or confirming, locally closed/superseded/
+expired drafts, and operator decline. Provider failure, partial-payment
+and refund observations are labeled as observations, not as proof of
+financial settlement or of a Wallet refund. Verified settlement and
+credited Wallet principal are separate facts; a later provider observation
+cannot undo a proven original credit.
+
+Historical events include issued invoice, recorded receipt start, verified
+settlement, credited principal, actual local timeout and operator decline.
+The original issued pin, local acceptance, decline actor and deadline-close
+writer retain UTC event clocks. Verified merchant/proof time takes precedence
+over the local acceptance clock. A hosted creation reservation or recovered
+signed creation is not proof of the original issuance timestamp. Replacement
+or explicit cancellation of a draft alone is not a timeout event. A later
+credit retains the earlier timeout or decline event; it changes only the
+current state. The additive migration marks old rows' transition baseline
+unknown, without backdating or inventing events. Missing event time makes
+time-window membership unknown, even when all-time occurrence is proven.
+A mutable invoice update, request time or provider check time never
+substitutes for that clock. Provider observations remain current facts,
+not reconstructed historical transitions. Missing or
+contradictory original proof is unknown. No receipt is issued, verified or
+credited by evaluating the condition; existing admission locks and
+read-only batched evaluation are reused.

@@ -3,9 +3,11 @@ declare(strict_types=1);
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
 require_once __DIR__.'/Funding.php';
 require_once __DIR__.'/Ownership.php';
+require_once __DIR__.'/SubjectFacts.php';
 require_once __DIR__.'/../Panel/ServiceLifecycle.php';
 require_once __DIR__.'/../Purchase/AgentPricing.php';
 require_once __DIR__.'/../Finance/PromotionRules.php';
+require_once __DIR__.'/../Subscription/RenewalConsent.php';
 
 /** Same existing cycle and discount policy; no payment invoice or second
  * renewal executor. The scheduler receives a durable service operation ID. */
@@ -26,7 +28,7 @@ function achbotServiceAutoRenewAdmit(mysqli $db,int $orderId,int $userId,array $
         $sid=(int)$initial['server_id'];
         if (!achbotServerCommerceAvailable($db,$sid,false)) return ['status'=>'server_renewal_disabled'];
         $adapter=achbotProviderDefinition(achbotProviderType($db,$sid));
-        if (!isset($adapter['service_account_lock'],$adapter['service_auto_observe'],$adapter['service_auto_reserve']))
+        if (!isset($adapter['service_account_lock'],$adapter['service_subject_observe'],$adapter['service_auto_reserve']))
             return ['status'=>'ineligible'];
         $name=achbotPhysicalSessionLockName($db,($adapter['service_account_lock'])($db,$orderId));
         $held=achbotProviderRow($db,'SELECT GET_LOCK(?,0) AS acquired','s',[$name]);
@@ -40,7 +42,7 @@ function achbotServiceAutoRenewAdmit(mysqli $db,int $orderId,int $userId,array $
             return ['status'=>'already_claimed','id'=>(int)$old['id']];
         }
         // All Native I/O happens before locking the owner's money.
-        $live=($adapter['service_auto_observe'])($db,$orderId);
+        $live=($adapter['service_subject_observe'])($db,$orderId,$userId);
         if (!$live['success']) return ['status'=>($live['reason']??'')==='service_edit_account_busy'?'account_busy':'deferred',
             'reason'=>$live['reason']??'service_auto_observation_failed'];
         $thresholds=achbotAutoRenewThresholds($botState);
@@ -98,6 +100,11 @@ function achbotServiceAutoRenewAdmit(mysqli $db,int $orderId,int $userId,array $
             'policy'=>['automatic_renewal'=>['cycle'=>$cycle,'reference'=>'rn_'.bin2hex(random_bytes(16)),
                 'wallet_before'=>$owner['wallet'],'wallet_after'=>$owner['wallet']-$amount,
                 'thresholds'=>$thresholds]]]);
+        $local=achbotServiceLocalTargetLocked($db,$userId,$q,true);
+        if ($local['identity']!==$live['target'] || !achbotServiceSubjectOwnsLease($db,$lock)) {
+            $db->rollback();return ['status'=>'deferred','reason'=>'service_auto_target_changed'];
+        }
+        achbotServiceSubjectContextLocked($db,$userId,$q,$local['identity'],['lease'=>$lock,'live'=>$live],true);
         $campaign=achbotPromotionChooseLocked($db,$userId,$q,$p,time(),true);
         if ($campaign!==null) {
             $q=achbotPromotionApplyCampaign($q,$campaign);
@@ -105,12 +112,6 @@ function achbotServiceAutoRenewAdmit(mysqli $db,int $orderId,int $userId,array $
             $q['policy']['automatic_renewal']['wallet_after']=$owner['wallet']-$amount;
         }
         $facts=achbotPromotionRevalidateLocked($db,$userId,$q,$p,true);
-        $local=achbotServiceLocalTargetLocked($db,$userId,$q,true);
-        // A stale observation must never authorize a different account.
-        if ($local['identity']!==$live['target'] ||
-            (int)(achbotProviderRow($db,'SELECT IS_USED_LOCK(?)=CONNECTION_ID() AS owned','s',[$lock])['owned']??0)!==1) {
-            $db->rollback();return ['status'=>'deferred','reason'=>'service_auto_target_changed'];
-        }
         // Serialize against a concurrent cycle through the physical lease;
         // even if an earlier COMMIT reply was lost, never reissue/reprice.
         $old=achbotProviderRow($db,"SELECT id,userid FROM service_operations
@@ -137,7 +138,7 @@ function achbotServiceAutoRenewAdmit(mysqli $db,int $orderId,int $userId,array $
             $s=achbotProviderStatement($db,"UPDATE service_operations SET failure_code='wallet_balance_insufficient'
                 WHERE id=? AND stage='cancelled'",'i',[$refusal]);$n=$s->affected_rows;$s->close();
             if ($n!==1) throw new RuntimeException('service_auto_refusal_write');
-            $s=achbotProviderStatement($db,"UPDATE orders_list SET autoRenew='off' WHERE id=? AND userid=? AND autoRenew='on'",
+            $s=achbotProviderStatement($db,'UPDATE orders_list SET '.achbotRenewConsentAssignment('off')." WHERE id=? AND userid=? AND autoRenew='on'",
                 'ii',[$orderId,$userId]);$n=$s->affected_rows;$s->close();
             if ($n!==1) throw new RuntimeException('service_auto_disable_unconfirmed');
             [$refused,$original]=achbotServiceReadLocked($db,$userId,$refusal);
@@ -146,6 +147,12 @@ function achbotServiceAutoRenewAdmit(mysqli $db,int $orderId,int $userId,array $
             if (!$db->commit()) throw new RuntimeException('service_auto_disable_unconfirmed');
             return ['status'=>'insufficient_funds','user_id'=>$userId,'remark'=>$o['remark'],
                 'amount'=>$amount,'wallet'=>$owner['wallet']];
+        }
+        require_once __DIR__.'/../Finance/ServiceRewards.php';
+        $reward=achbotServiceRewardChooseLocked($db,$userId,$q,$p,time(),true);
+        if ($reward!==null) {
+            $q['policy']['service_reward']=$reward;
+            $facts[]=achbotServiceRewardRevalidateLocked($db,$userId,$q,$p,true);
         }
         $id=achbotServiceIssueLocked($db,$userId,'automatic_renewal',$cycle,$q);
         achbotDiscountHoldLocked($db,$id,$userId,$facts);

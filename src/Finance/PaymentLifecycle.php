@@ -179,12 +179,14 @@ function achbotPayUxExpireDraft(mysqli $db, int $payId, ?int $clock = null): boo
         if (!$overdue && !$newer) { $db->rollback(); return false; }
 
         $stmt = $db->prepare(
-            "UPDATE pays SET state='expired',updated_at=NOW()
+            "UPDATE pays SET state='expired',updated_at=NOW(),
+             local_expired_at_us=IF(?,COALESCE(local_expired_at_us,TIMESTAMPDIFF(MICROSECOND,'1970-01-01 00:00:00',UTC_TIMESTAMP(6))),local_expired_at_us)
              WHERE id=? AND state='pending' AND (payid IS NULL OR payid='')
              AND NOT EXISTS (SELECT 1 FROM payment_attempts a
                              WHERE a.pay_row_id=pays.id)"
         );
-        $stmt->bind_param('i', $payId);
+        $elapsed=$overdue?1:0;
+        $stmt->bind_param('ii', $elapsed,$payId);
         if (!$stmt->execute()) throw new RuntimeException('draft_expiry_failed');
         $changed = $stmt->affected_rows;
         $stmt->close();
@@ -229,9 +231,14 @@ function achbotPayUxLockDraftOwner(mysqli $db, int $userId, bool $required=true)
 }
 
 /** Execute a NEW customer draft under the same lock held by all issuers. */
-function achbotPayUxInsertDraft(mysqli $db, int $actor, mysqli_stmt $insert, array $pricingPolicy, bool $scopedAddon = false, array $display = [], array $states = [], ?array $editor = null): int {
-    $started=false;
+function achbotPayUxInsertDraft(mysqli $db, int $actor, mysqli_stmt $insert, array $pricingPolicy, bool $scopedAddon = false, array $display = [], array $states = [], ?array $editor = null, ?array $managedSubject = null): int {
+    $started=false;$subject=null;
     try {
+        if ($managedSubject!==null) {
+            require_once __DIR__.'/CheckoutAdmission.php';
+            if (achbotPromotionQuoteNeedsSubjectContext($db,$managedSubject['route'],time(),true))
+                $subject=achbotServiceSubjectObserve($db,$actor,$managedSubject['order_id']);
+        }
         if ($scopedAddon) require_once __DIR__.'/../Plans/Addons.php';
         if (!($scopedAddon?achbotAddonBeginRangeTransaction($db):$db->begin_transaction()))
             throw new RuntimeException('draft_begin_failed');
@@ -303,7 +310,7 @@ function achbotPayUxInsertDraft(mysqli $db, int $actor, mysqli_stmt $insert, arr
         }
         require_once __DIR__.'/CheckoutAdmission.php';
         achbotCheckoutRequireSchema($db);
-        achbotCheckoutSealDraftLocked($db,$draftId,$pay,$display,$states);
+        achbotCheckoutSealDraftLocked($db,$draftId,$pay,$display,$states,$subject);
         if ($editorRow!==null)
             \AchBot\Telegram\Conversation\writeEditorLocked($db,$editorRow,'none',null);
         if ($draftId<=0 || !$db->commit())
@@ -321,6 +328,8 @@ function achbotPayUxInsertDraft(mysqli $db, int $actor, mysqli_stmt $insert, arr
         // A lost COMMIT ack is ambiguous. The caller must not retry this
         // potentially committed invoice or advertise an unverified hash.
         return 0;
+    } finally {
+        if ($subject!==null) achbotServiceSubjectRelease($db,$subject);
     }
 }
 
@@ -439,7 +448,8 @@ function achbotPayUxCloseInvoiceLocked(mysqli $db,array &$pay,array $a,?int $clo
         require_once __DIR__.'/WalletPromotions.php';
         achbotWalletTopupReleaseLocked($db,$pay,'invoice_expired');
     }
-    $q=achbotProviderStatement($db,"UPDATE pays SET state='expired',updated_at=NOW() WHERE id=? AND state='pending'",
+    $q=achbotProviderStatement($db,"UPDATE pays SET state='expired',updated_at=NOW(),
+        local_expired_at_us=COALESCE(local_expired_at_us,TIMESTAMPDIFF(MICROSECOND,'1970-01-01 00:00:00',UTC_TIMESTAMP(6))) WHERE id=? AND state='pending'",
         'i',[(int)$pay['id']]);
     $n=$q->affected_rows;$q->close();
     if ($n!==1) throw new RuntimeException('invoice_deadline_close_race');
@@ -654,6 +664,15 @@ function achbotPayUxDraftWithoutEvidence(mysqli $db,int $id,int $actor): bool {
     return $row!==null;
 }
 
+/** Correlated original draft successor; same-owner admission serializes
+ * the ID order. The fixed alias p belongs to the calling batch reader. */
+function achbotPayUxNewerOriginalSql(bool $locked=false): string {
+    return "EXISTS (SELECT 1 FROM pays newer".($locked?' FORCE INDEX (idx_pays_user_v1)':'').
+        " WHERE newer.user_id=p.user_id AND newer.id>p.id
+        AND SUBSTRING_INDEX(newer.type,'_',2)=SUBSTRING_INDEX(p.type,'_',2)
+        AND COALESCE(newer.order_id,0)=COALESCE(p.order_id,0) LIMIT 1".($locked?' FOR UPDATE':'').")";
+}
+
 /** Observe closure and admission evidence in one SQL statement. */
 function achbotPayUxUnadmittedClosed(mysqli $db,array $pay,?array $attempt): bool {
     if ($attempt!==null || !achbotPayUxCurrentDraft($pay) ||
@@ -662,9 +681,7 @@ function achbotPayUxUnadmittedClosed(mysqli $db,array $pay,?array $attempt): boo
         AND JSON_VALUE(p.checkout_draft_context,'$.version')='1'
         AND (p.state='expired' OR (p.state='pending' AND (
             (p.draft_expires_at IS NOT NULL AND p.draft_expires_at<=UNIX_TIMESTAMP())
-            OR EXISTS (SELECT 1 FROM pays newer WHERE newer.user_id=p.user_id
-                AND newer.id>p.id AND SUBSTRING_INDEX(newer.type,'_',2)=SUBSTRING_INDEX(p.type,'_',2)
-                AND COALESCE(newer.order_id,0)=COALESCE(p.order_id,0)))))
+            OR ".achbotPayUxNewerOriginalSql().")))
         AND ".achbotPayUxDraftWithoutEvidenceSql(),'ii',[(int)$pay['id'],(int)$pay['user_id']]);
     return $row!==null;
 }
@@ -673,7 +690,8 @@ function achbotPayUxUnadmittedClosed(mysqli $db,array $pay,?array $attempt): boo
  * Conservative semantic projection from durable local facts. 'paid' by itself
  * NEVER proves that Native delivery or a top-up effect was completed.
  */
-function achbotPayUxState(array $pay, ?array $attempt): string {
+function achbotPayUxState(array $pay, ?array $attempt, ?int $clock=null): string {
+    $clock=$clock??time();
     if (!empty($pay['projection_unknown'])) return 'needs_review';
     $state = (string)($pay['state'] ?? '');
     $stage = (string)($attempt['stage'] ?? '');
@@ -716,7 +734,7 @@ function achbotPayUxState(array $pay, ?array $attempt): string {
     // Issued deadlines are sealed, not recomputed from current settings.
 
     if (achbotPayUxManualProvider($provider) && $stage==='pending') {
-        if (!achbotPayUxReceiptOpen($attempt)) return 'expired';
+        if (!achbotPayUxReceiptOpen($attempt,$clock)) return 'expired';
         if ((string)($attempt['provider_status']??'')==='receipt_started')
             return 'awaiting_receipt';
     }
@@ -724,13 +742,13 @@ function achbotPayUxState(array $pay, ?array $attempt): string {
         if (!empty($attempt['payment_id']) ||
             !in_array($attempt['provider_status']??null,[null,'','waiting','pending'],true))
             return 'needs_review';
-        if (!achbotPayUxInvoiceOpen($attempt)) return 'expired';
-        return achbotPayUxHostedLinkOpen($pay,$attempt)?'awaiting_payment':'needs_review';
+        if (!achbotPayUxInvoiceOpen($attempt,$clock)) return 'expired';
+        return achbotPayUxHostedLinkOpen($pay,$attempt,$clock)?'awaiting_payment':'needs_review';
     }
     if (achbotPayUxManualProvider($provider) && $stage==='expired')
         return 'expired';
     if (!in_array($state,['pending','send'],true)) return 'needs_review';
-    if ($attempt===null && !empty($pay['draft_expires_at']) && (int)$pay['draft_expires_at']<=time())
+    if ($attempt===null && !empty($pay['draft_expires_at']) && (int)$pay['draft_expires_at']<=$clock)
         return 'expired';
     if (!empty($pay['superseded'])) {
         // A claimed provider/manual invoice is NOT financially cancelled by
@@ -1014,7 +1032,11 @@ function achbotPayUxMaintain(mysqli $db, int $maxRows=45): array {
     }
     try {
         require_once __DIR__.'/WalletPromotions.php';
-        if (achbotDiscountStorageReady($db)) achbotWalletTopupRecoverBatch($db,(int)($GLOBALS['admin']??0),$maxRows);
+        if (achbotDiscountStorageReady($db)) {
+            achbotWalletTopupRecoverBatch($db,(int)($GLOBALS['admin']??0),$maxRows);
+            require_once __DIR__.'/ServiceRewards.php';
+            achbotServiceRewardRecoverBatch($db,(int)($GLOBALS['admin']??0),$maxRows);
+        }
     } catch (Throwable $ignored) {error_log('achbot_wallet_bonus_recovery_batch_deferred');}
     return ['expired'=>$expired,'edited'=>$updated];
 }

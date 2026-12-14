@@ -30,7 +30,7 @@ function achbotServiceReportExtraScope(array $r): bool {
     if ($r['pay_row_id']!==null || $r['wallet_entry_id']!==null || $r['operational_ref']!==null ||
         (int)$r['service_operation_id']<=0 || $r['kind']!=='send' || $r['message_id']!==null) return false;
     return achbotServiceReportDuplicateScope($r) ||
-        (in_array($r['stage'],['auto_renewal_low_wallet','service_resolution'],true) && $r['role']==='service_customer');
+        (in_array($r['stage'],['auto_renewal_low_wallet','service_resolution','service_reward_pending'],true) && $r['role']==='service_customer');
 }
 function achbotFollowupRetentionScope(array $r): bool {
     if ($r['operational_ref']!==null) return false;
@@ -233,7 +233,7 @@ function achbotFollowupRetentionNext(mysqli $db,int $cutoff,int $ceiling,int $af
             AND state='acknowledged' AND kind='send' AND message_id IS NULL AND
             ((role IN ('service_admin','report_actor','service_channel') AND stage REGEXP '^(service_completed|service_resolution)_p[1-9][0-9]{0,9}$')
              OR (role IN ('service_admin','service_channel') AND stage='auto_renewal_report')
-             OR (role='service_customer' AND stage IN ('auto_renewal_low_wallet','service_resolution')))":
+             OR (role='service_customer' AND stage IN ('auto_renewal_low_wallet','service_resolution','service_reward_pending')))":
         ($paidCredit?
         "pay_row_id IS NOT NULL AND wallet_entry_id IS NULL AND service_operation_id IS NULL
             AND stage='wallet_credit' AND state='acknowledged' AND
@@ -340,7 +340,8 @@ function achbotFollowupRetentionFactLocked(mysqli $db,array $target,int $cutoff,
                 $canonical=match($r['stage']) {
                     'auto_renewal_report'=>achbotServiceAutoRenewReportContent($db,$op,$quote),
                     'auto_renewal_low_wallet'=>achbotServiceAutoRenewLowWalletContent($db,$op,$quote),
-                    'service_resolution'=>achbotServiceResolutionCustomerContent($op,achbotServiceResolutionEvidenceLocked($db,$op,$quote))
+                    'service_resolution'=>achbotServiceResolutionCustomerContent($op,achbotServiceResolutionEvidenceLocked($db,$op,$quote)),
+                    'service_reward_pending'=>achbotServiceRewardPendingSourceLocked($db,$op,$quote)['content']??null
                 };
                 // A distinct original copy is not reconstructible evidence.
                 if ($packet!==$canonical) {

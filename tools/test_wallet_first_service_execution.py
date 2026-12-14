@@ -223,11 +223,11 @@ function editText($msgId,$text,$keys=null,$mode=null,$uid=null) {
     return (object)['ok'=>true];
 }
 
-function fixtureAlias(mysqli $db,int $order): int {
+function fixtureAlias(mysqli $db,int $order,int $owner=9002): int {
     $ctx=achbotPgOrderContext($db,$order,true);$o=$ctx['order'];$a=$ctx['account'];
-    $id=insertOrder($db,9002,'',0,2,$o['remark'],'alias-'.$o['uuid'],
+    $id=insertOrder($db,$owner,'',0,2,$o['remark'],'alias-'.$o['uuid'],
         (int)$o['expire_date'],$o['link'],0,time(),0,true);
-    achbotRecordImportedOrderOriginLocked($db,$id,9002,9002,'pasarguard',2,$o['remark'],
+    achbotRecordImportedOrderOriginLocked($db,$id,$owner,$owner,'pasarguard',2,$o['remark'],
         str_repeat('a',64),['remote_user_id'=>$a['remote_user_id'],'remote_created_at'=>$a['remote_created_at'],
             'remote_username'=>$a['remote_username']],$a['id']);
     achbotProviderBindOrder($db,$a,$id);
@@ -262,6 +262,29 @@ try {
     elseif ($x['op']==='resolve') $r=achbotServiceResolve($db,$x['id'],(int)($x['actor']??9001),9001,$x['decision'],$x['token']);
     elseif ($x['op']==='service_attention') $r=achbotServiceAttentionCaseOpen($db,$x['id']);
     elseif ($x['op']==='auto') $r=achbotServiceAutoRenewAdmit($db,$x['order'],(int)($x['owner']??1001),$x['bot_state']??['renewAutoState'=>'on']);
+    elseif ($x['op']==='success_audience_fact') {
+        require_once $argv[1].'/src/Customers/Audience.php';
+        $row=achbotProviderRow($db,'SELECT id FROM users WHERE userid=?','i',[$x['owner']??1001]);
+        $now=(int)$x['now'];$r=[];
+        foreach ($x['definitions'] as $definition) {
+            $observed=achbotAudienceMatchFact($db,(int)$row['id'],$definition,$now);
+            $db->begin_transaction();
+            try {
+                $definitive=achbotAudienceMatchFact($db,(int)$row['id'],$definition,$now,true);
+                if ($observed!==$definitive) throw new RuntimeException('fixture_success_fact_parity');
+            } finally {$db->rollback();}
+            $r[]=$observed;
+        }
+    }
+    elseif ($x['op']==='success_payment_original') {
+        require_once $argv[1].'/src/Finance/ServiceHistory.php';
+        $source=achbotServiceSuccessActivitySources(array_keys(achbotServiceSuccessMetrics()),false,true)[0];
+        $raw=achbotProviderRow($db,'SELECT '.$source['evidence'].' AS evidence FROM '.$source['from'].
+            ' WHERE o.id=? AND ('.$source['predicate'].')','i',[$x['id']]);
+        $row=$raw?json_decode($raw['evidence'],true,64,JSON_THROW_ON_ERROR):null;
+        $fact=$row?achbotServiceFullSuccessFact($row):null;
+        $r=$fact?achbotServiceSuccessPaymentFact($row,$fact):null;
+    }
     elseif ($x['op']==='commercial_quote') {
         require_once $argv[1].'/src/Finance/CommercialQuote.php';
         $r=achbotCommercialQuoteRead($db,9001,$x['request'],null,[]);
@@ -272,6 +295,48 @@ try {
             achbotServiceLifecycle($x['observation'],(int)$x['now'],$policy),
             'historical'=>achbotAutoRenewQuoteThresholds(['policy'=>['automatic_renewal'=>[]]]),
             'bad_pinned'=>achbotAutoRenewQuoteThresholds(['policy'=>['automatic_renewal'=>['thresholds'=>null]]])];
+    }
+    elseif ($x['op']==='subject_facts') {
+        $obs=achbotServiceObservation((object)$x['remote'],$x['username']??'subject');
+        $facts=achbotServiceEntitlementFacts($obs,(int)$x['now']);
+        $r=['facts'=>$facts,'volume_comparisons'=>array_map(
+            static fn($p)=>achbotServiceRemainingPercentCompare($facts['volume_ratio'],$p),$x['percentages']??[]),
+            'lifecycle'=>achbotServiceLifecycle($obs,(int)$x['now'],['time_seconds'=>0,'volume_bytes'=>0])];
+    }
+    elseif ($x['op']==='subject_original') {
+        require_once $argv[1].'/src/Finance/ServiceConversionFacts.php';
+        $row=achbotProviderRow($db,'SELECT '.achbotServiceConversionColumns().',u.id AS owner_row
+            FROM service_operations o JOIN users u ON u.id=o.user_row_id
+            LEFT JOIN wallet_entries d ON d.id=o.debit_entry_id LEFT JOIN wallet_entries f ON f.id=o.refund_entry_id WHERE o.id=?','i',[$x['id']]);
+        $quote=achbotServiceConversionQuote($row);
+        $subject=achbotServiceSubjectFacts($quote,(int)$row['userid']);
+        $wrong=$quote;$wrong['request']['order_id']++;
+        $wrongTarget=$quote;$wrongTarget['target']['physical'].='-other';
+        $missing=$quote;unset($missing['request']['policy']['subject_evidence']);
+        $r=['subject'=>$subject,'success'=>achbotServiceFullSuccessFact($row)['subject']??null,
+            'wrong_owner'=>achbotServiceSubjectFacts($quote,(int)$row['userid']+1),
+            'wrong_reference'=>achbotServiceSubjectFacts($wrong,(int)$row['userid']),
+            'wrong_target'=>achbotServiceSubjectFacts($wrongTarget,(int)$row['userid']),
+            'missing'=>achbotServiceSubjectFacts($missing,(int)$row['userid'])];
+    }
+    elseif ($x['op']==='subject_history_identity') {
+        require_once $argv[1].'/src/Finance/ServiceConversionFacts.php';
+        $row=achbotProviderRow($db,'SELECT '.achbotServiceConversionColumns().',u.id AS owner_row
+            FROM service_operations o JOIN users u ON u.id=o.user_row_id
+            LEFT JOIN wallet_entries d ON d.id=o.debit_entry_id LEFT JOIN wallet_entries f ON f.id=o.refund_entry_id WHERE o.id=?','i',[$x['id']]);
+        $f=achbotServiceFullSuccessFact($row);
+        $current=['userid'=>$f['userid'],'order_id'=>$f['order_id'],'identity'=>achbotServiceSubjectHistoryIdentity($f['target'])];
+        if ($current['identity']===null) throw new RuntimeException('fixture_missing_history_identity');
+        $alias=$f;$alias['order_id']++;
+        $replacement=$f;$replacement['target']['account']['native']['remote_user_id']++;
+        $foreign=$f;$foreign['userid']++;
+        $unknown=$f;unset($unknown['target']['account']['native']);
+        $r=[achbotServiceSubjectHistoryMatch($current,$f,'reference'),
+            achbotServiceSubjectHistoryMatch($current,$alias,'reference'),
+            achbotServiceSubjectHistoryMatch($current,$alias,'physical'),
+            achbotServiceSubjectHistoryMatch($current,$replacement,'reference'),
+            achbotServiceSubjectHistoryMatch($current,$foreign,'physical'),
+            achbotServiceSubjectHistoryMatch($current,$unknown,'reference')];
     }
     elseif ($x['op']==='gateway_history') {
         require_once $argv[1].'/src/Finance/PaymentLifecycle.php';
@@ -335,6 +400,20 @@ try {
         require $argv[1].'/src/Finance/Routes/PaymentActions.php';
         $r=['alerts'=>$GLOBALS['fixtureAlerts'],'projection'=>$GLOBALS['fixtureWalletProjection']];
     }
+    elseif ($x['op']==='origin_lock_scope') {
+        $blocker=new mysqli('localhost','root','',$argv[3],0,$argv[2]);
+        $blocker->set_charset('utf8mb4');
+        $blocker->begin_transaction();
+        try {
+            $other=achbotProviderRow($db,"SELECT id FROM setting WHERE type='PAYMENT_KEYS' LIMIT 1");
+            if (!$other) throw new RuntimeException('fixture_missing_unrelated_setting');
+            achbotProviderRow($blocker,'SELECT id FROM setting WHERE id=? FOR UPDATE','i',[(int)$other['id']]);
+            $db->query('SET SESSION innodb_lock_wait_timeout=2');
+            $db->begin_transaction();
+            try {$r=achbotImportedOrderOrigin($db,(int)$x['order'],true);}
+            finally {$db->rollback();}
+        } finally {$blocker->rollback();$blocker->close();}
+    }
     elseif ($x['op']==='commercial_plan') {
         require_once $argv[1].'/src/Subscription/AccountDetails.php';
         $o=achbotProviderRow($db,'SELECT * FROM orders_list WHERE id=?','i',[(int)$x['order']]);
@@ -371,6 +450,14 @@ try {
         require_once $argv[1].'/src/Finance/CheckoutAdmission.php';
         $p=achbotProviderRow($db,'SELECT * FROM pays WHERE id=?','i',[$x['pay']]);
         $r=achbotCheckoutHistoricalContext($p);
+    }
+    elseif ($x['op']==='checkout_expire_draft') {
+        require_once $argv[1].'/src/Finance/PaymentLifecycle.php';
+        $r=achbotPayUxExpireDraft($db,(int)$x['pay']);
+    }
+    elseif ($x['op']==='checkout_expire_invoice') {
+        require_once $argv[1].'/src/Finance/PaymentLifecycle.php';
+        $r=achbotPayUxExpireInvoice($db,(int)$x['pay'],(int)$x['clock']);
     }
     elseif ($x['op']==='historical_checkout_retention') {
         require_once $argv[1].'/src/Finance/DraftRetention.php';
@@ -494,7 +581,9 @@ try {
         $pricingUser=achbotProviderRow($db,'SELECT is_agent,discount_percent FROM users WHERE userid=?','i',[$uid]);
         $pricingStates=json_decode(achbotProviderRow($db,"SELECT value FROM setting WHERE type='BOT_STATES'")['value'],true);
         $pricing=$x['pricing_policy']??achbotAgencyQuotePolicy($pricingUser,$pricingStates,$plan,$sid);
-        $r=achbotPayUxInsertDraft($db,$uid,$stmt,$pricing,$scoped,$display,['remark'=>$x['naming_mode']??'digits']);
+        $route=$type==='RENEW_ACCOUNT'?'renew':($scoped?($x['addon_kind']??null):null);
+        $managed=$route===null?null:['route'=>$route,'order_id'=>$order];
+        $r=achbotPayUxInsertDraft($db,$uid,$stmt,$pricing,$scoped,$display,['remark'=>$x['naming_mode']??'digits'],null,$managed);
         $stmt->close();
     }
     elseif ($x['op']==='attention_receipt') {
@@ -513,6 +602,14 @@ try {
         $plan=achbotProviderRow($db,'SELECT * FROM server_plans WHERE id=?','i',[(int)$p['plan_id']]);
         achbotCheckoutSealDraftLocked($db,$x['pay'],$p,$plan,['remark'=>'digits']);
         $db->commit();$r=true;
+    }
+    elseif ($x['op']==='checkout_method_view') {
+        require_once $argv[1].'/src/Purchase/CheckoutPresentation.php';
+        $view=achbotCheckoutDraftView($db,(int)$x['pay'],(int)($x['actor']??1001),[]);
+        if (!$view) throw new RuntimeException('fixture_method_view_unavailable');
+        $r=['choices'=>$view['service_payment_choices']??null,'networks'=>$view['payment_networks'],
+            'context'=>$view['context'],'body'=>achbotCheckoutBenefitCard($view,false,false),
+            'historical'=>achbotCheckoutHistoricalContext($view['pay'])];
     }
     elseif ($x['op']==='checkout_discount') {
         require_once $argv[1].'/src/Finance/Discounts.php';
@@ -535,6 +632,14 @@ try {
     elseif ($x['op']==='checkout_wallet') {
         require_once $argv[1].'/src/Finance/CheckoutAdmission.php';
         $r=achbotCheckoutWallet($db,$x['hash'],(int)($x['actor']??1001),['remark'=>'digits']);
+    }
+    elseif ($x['op']==='service_reward_recover') {
+        require_once $argv[1].'/src/Finance/ServiceRewards.php';
+        $r=achbotServiceRewardRecoverBatch($db,9001,(int)($x['limit']??100));
+    }
+    elseif ($x['op']==='service_reward_settle') {
+        require_once $argv[1].'/src/Finance/ServiceRewards.php';
+        $r=achbotServiceRewardTrySettle($db,(int)$x['actor'],(int)$x['id'],9001);
     }
     elseif ($x['op']==='checkout_manual') {
         require_once $argv[1].'/src/Finance/ManualReceipt.php';
@@ -559,6 +664,10 @@ try {
                 throw new RuntimeException('fixture_manual_receipt');
         }
     }
+    elseif ($x['op']==='checkout_manual_start') {
+        require_once $argv[1].'/src/Finance/PaymentLifecycle.php';
+        $r=achbotPayUxStartManualReceipt($db,(int)$x['pay'],$x['method']??'bank_transfer',(int)$x['actor']);
+    }
     elseif ($x['op']==='checkout_approve') {
         require_once $argv[1].'/src/Finance/CheckoutRoutes.php';
         $r=achbotCheckoutApproveReceipt($db,$x['hash'],(int)($x['actor']??9001),9001);
@@ -571,8 +680,9 @@ try {
         try {
             if (!$db->begin_transaction()) throw new RuntimeException('fixture_reject_begin');
             try {
-                $pay=achbotCheckoutRejectReceiptLocked($db,$pid,1001,(int)($x['actor']??9001),9001,$x['hash']);
-                achbotFollowupInsertLocked($db,$pay,'manual_reject','customer','send','1001',null,
+                $owner=(int)($x['owner']??1001);
+                $pay=achbotCheckoutRejectReceiptLocked($db,$pid,$owner,(int)($x['actor']??9001),9001,$x['hash']);
+                achbotFollowupInsertLocked($db,$pay,'manual_reject','customer','send',(string)$owner,null,
                     ['text'=>'fixture original rejection','keys'=>null,'mode'=>'HTML']);
                 if (!$db->commit()) throw new RuntimeException('fixture_reject_commit');
                 $r=true;
@@ -810,7 +920,7 @@ try {
         $r=match($x['op']) {
             'issue'=>achbotServiceIssueLocked($db,(int)($x['owner']??1001),'fixture',$x['ref'],$x['quote']),
             'fund'=>achbotServiceFundLocked($db,(int)($x['owner']??1001),$x['id']),
-            'alias'=>fixtureAlias($db,$x['order']),
+            'alias'=>fixtureAlias($db,$x['order'],(int)($x['owner']??9002)),
             'pin'=>achbotCheckoutPinReceiptLocked($db,$x['pay'],1001),
             'settle'=>achbotCheckoutSettleReceiptLocked($db,$x['pay'],1001,'nextpay',
                 ['reference'=>$x['reference'],'status'=>0,'amount'=>100]),
@@ -823,7 +933,9 @@ try {
     echo json_encode(['ok'=>true,'result'=>$r],JSON_THROW_ON_ERROR);
 } catch(Throwable $e) {
     $db->rollback();
-    echo json_encode(['ok'=>false,'reason'=>$e->getMessage()]+array_intersect_key(achbotDiagnosticLocalFailure($e),['sql_errno'=>true]),JSON_THROW_ON_ERROR);
+    $failure=['ok'=>false,'reason'=>$e->getMessage()]+array_intersect_key(achbotDiagnosticLocalFailure($e),['sql_errno'=>true]);
+    if ($x['concurrent_reward_admission']??false) $failure['location']=basename($e->getFile()).':'.$e->getLine();
+    echo json_encode($failure,JSON_THROW_ON_ERROR);
 }
 '''
 
@@ -861,7 +973,7 @@ def main():
     ap.add_argument('--run-disposable',required=True,action='store_true')
     ap.add_argument('--report',type=Path)
     focus=ap.add_mutually_exclusive_group()
-    sections=('core','commerce','names','bulk','payment-actions','delivery-identity','reports','matrix','matrix-buy-variants')
+    sections=('core','commerce','names','bulk','payment-actions','delivery-identity','reports','matrix','matrix-buy-variants','subject-evidence')
     focus.add_argument('--section',choices=('all',*sections,'plan-recovery','referral','resolution','catalogue-migration'),default='all',
         help='all runs the original combined suites; matrix sections require their own disposable database')
     # Keep the established focused developer entrypoints as aliases.
@@ -874,7 +986,7 @@ def main():
         focus.add_argument('--'+flag+'-only',dest='section',action='store_const',const=section)
     ap.add_argument('--mysqli-mode',choices=('both','strict','off'),default='both')
     args=ap.parse_args()
-    active=set(sections)-{'matrix','matrix-buy-variants'} if args.section=='all' else {args.section}
+    active=set(sections)-{'matrix','matrix-buy-variants','subject-evidence'} if args.section=='all' else {args.section}
     modes=('strict','off') if args.mysqli_mode=='both' else (args.mysqli_mode,)
     if args.section=='bulk' and 'strict' not in modes:
         ap.error('The large report scenario uses strict MySQLi mode')
@@ -907,6 +1019,7 @@ def main():
         users={};requests=[];faults=[];errors=[]
         merchant_responses={};merchant_calls=[]
         entered=threading.Event();release=threading.Event()
+        subject_race=None
         next_native_id=0
         def make_user(body,note=None):
             nonlocal next_native_id
@@ -981,6 +1094,14 @@ def main():
                         elif self.path.startswith('/api/user/by-id/'):
                             u=next((v for v in users.values() if str(v['id'])==self.path.rsplit('/',1)[1]),None)
                         else:raise AssertionError(self.path)
+                    # Both independent authenticated observations must overlap
+                    # before either real checkout can reserve the shared award.
+                    race=subject_race
+                    if race is not None and u is not None and u['id'] in race['ids']:
+                        with lock:
+                            first=u['id'] not in race['seen']
+                            if first:race['seen'].add(u['id'])
+                        if first:race['barrier'].wait(10)
                     self.reply(200,u) if u is not None else self.reply(404,{})
                 except Exception as e:
                     errors.append(repr(e));self.reply(500,{})
@@ -1176,6 +1297,9 @@ def main():
                     assert any(all(item.get(k)==v for k,v in expected.items()) for item in diagnostics),(expected,diagnostics)
                 try:r=json.loads(p.stdout)
                 except ValueError as e:raise AssertionError((op,p.stdout,p.stderr)) from e
+                if kw.get('concurrent_reward_admission'):
+                    assert r['ok'] or r['reason']=='discount_quote_changed' or r.get('sql_errno') in (1020,1213),r
+                    return r
                 if kw.get('expect_concurrent_addon_denial'):
                     assert not r['ok'] and (r['reason']=='checkout_addon_changed' or r.get('sql_errno') in (1020,1213)),r
                     return r['reason']
@@ -1221,6 +1345,7 @@ def main():
             # not from the retention selection or an expected aggregate.
             ambiguous_followups={}
             ambiguous_deliveries={}
+            historical_auto_retained={}
             def age_followups(op,ids):
                 targets=','.join(map(str,ids))
                 sql(f"UPDATE service_operations SET updated_at=updated_at-INTERVAL 100 DAY WHERE id={op}; "
@@ -1327,6 +1452,1140 @@ def main():
             def native(order):
                 remark=sql(f"SELECT remark FROM orders_list WHERE id={order}")
                 return users[remark]
+            def original_subject_cases(mode):
+                buy=issue(mode,'subject-proof')
+                fund(mode,buy)
+                for stage in ('applied','completed'):step(mode,buy,stage)
+                order=int(sql(f"SELECT order_id FROM service_effects WHERE source_kind='service_operation' AND source_ref='{buy}'"))
+                def insert_checkout(suffix,typ,**kw):
+                    h=mode+'-ui-'+suffix
+                    pid=php(mode,'checkout_insert',hash=h,type=typ,price=100,**kw)
+                    assert pid>0,(h,typ,pid)
+                    return h,pid
+                # Current live entitlement differs from local plan/expiry.
+                # The original admission proof must precede funding and
+                # survive the actual renewal changing the Native boundaries.
+                u=native(order);u['expire']=int(time.time())+7200
+                u['data_limit']=1000;u['used_traffic']=333;u['status']='active'
+                h,pid=insert_checkout('subject-renew','RENEW_ACCOUNT',order=order)
+                before=len(requests);money=finance()
+                php(mode,'checkout_wallet',hash=h,actor=9002,expect_error='checkout_draft_unavailable')
+                assert len(requests)==before and finance()==money
+                r=php(mode,'checkout_wallet',hash=h)
+                assert r['status']=='funded',r
+                op=r['operation']
+                assert len(requests)==before+1 and requests[-1][0]=='GET',requests[before:]
+                observed=php(mode,'subject_original',id=op)
+                facts=observed['subject']['entitlement']
+                assert facts['ended'] is False and facts['remaining_volume']==667 and facts['volume_ratio']==[667,1000],observed
+                assert observed['success'] is None and all(observed[k] is None for k in ('wrong_owner','wrong_reference','wrong_target','missing'))
+                assert 0<observed['subject']['observed_at_us']<=observed['subject']['admitted_at_us']
+                for stage in ('progressed','progressed','applied','completed'):step(mode,op,stage)
+                assert php(mode,'subject_original',id=op)['success']==observed['subject']
+                assert php(mode,'success_payment_original',id=op)==dict(method='wallet',network=None,network_known=True,origin='wallet')
+                before=len(requests);money=finance()
+                assert php(mode,'checkout_wallet',hash=h)['status']=='already_funded'
+                assert len(requests)==before and finance()==money
+                # Observation outage is unknown, not a new checkout block.
+                h,pid=insert_checkout('subject-renew-unobserved','RENEW_ACCOUNT',order=order)
+                faults.append('get_unavailable')
+                r=php(mode,'checkout_wallet',hash=h)
+                assert r['status']=='funded',r
+                op=r['operation']
+                assert php(mode,'subject_original',id=op)['subject'] is None
+                for stage in ('progressed','progressed','applied','completed'):step(mode,op,stage)
+                assert php(mode,'subject_original',id=op)['success'] is None
+                cases.append(mode+'_renewal_original_subject_proof_and_unknown_fallback')
+            def original_subject_receipt_cases(mode):
+                buy=issue(mode,'subject-receipts')
+                fund(mode,buy)
+                for stage in ('applied','completed'):step(mode,buy,stage)
+                order=int(sql(f"SELECT order_id FROM service_effects WHERE source_kind='service_operation' AND source_ref='{buy}'"))
+                for method in ('manual','hosted'):
+                    u=native(order);u['expire']=int(time.time())+7200
+                    u['data_limit']=1000;u['used_traffic']=125;u['status']='active'
+                    h=mode+'-ui-subject-'+method
+                    pid=php(mode,'checkout_insert',hash=h,type='RENEW_ACCOUNT',price=100,order=order)
+                    assert pid>0
+                    before=len(requests);money=finance()
+                    if method=='manual':
+                        assert php(mode,'checkout_manual',pay=pid,submit=True)
+                    else:
+                        assert php(mode,'checkout_hosted_issue',pay=pid,actor=1001)['status']=='issued'
+                    assert len(requests)==before+1 and requests[-1][0]=='GET',requests[before:]
+                    assert finance()==money
+                    op=int(sql(f"SELECT checkout_operation_id FROM pays WHERE id={pid}"))
+                    observed=php(mode,'subject_original',id=op)
+                    assert observed['subject']['entitlement']['volume_ratio']==[875,1000] and observed['success'] is None,observed
+                    before=len(requests)
+                    if method=='manual':
+                        f=php(mode,'checkout_approve',hash=h)
+                        assert f['funding']=='funded',f
+                        assert php(mode,'checkout_approve',hash=h)['credit']['replayed']
+                    else:
+                        f=php(mode,'checkout_hosted_verify',pay=pid,actor=1001)
+                        assert f['funding']=='funded',f
+                        assert php(mode,'checkout_hosted_verify',pay=pid,actor=1001)['credit']['replayed']
+                    assert len(requests)==before
+                    for stage in ('progressed','progressed','applied','completed'):step(mode,op,stage)
+                    assert php(mode,'subject_original',id=op)['success']==observed['subject']
+                    expected='bank_transfer' if method=='manual' else 'zarinpal'
+                    assert php(mode,'success_payment_original',id=op)==dict(method=expected,network=None,network_known=True,origin='direct')
+                    # The same locked and preview history readers count
+                    # actual funded completed services, not their credit
+                    # events or prior unrelated Wallet deposits.
+                    n=int(sql(f"SELECT COUNT(*) FROM service_operations o JOIN payment_attempts a ON a.service_operation_id=o.id WHERE o.userid=1001 AND o.kind='RENEW' AND o.stage='completed' AND a.wallet_funding_result='funded' AND a.provider='{expected}'"))
+                    condition=dict(kind='activity',metrics=['success_manual_renew'],measure='count',operator='exactly',value=n,
+                                   payment=dict(methods=[expected],origins=['direct']))
+                    before=finance();calls=len(requests)
+                    assert php(mode,'success_audience_fact',definitions=[condition],now=int(time.time()))==[True]
+                    # Original quote/receipt identity and correct ledger
+                    # proof remain essential even after actual completion.
+                    pin=sql(f"SELECT wallet_invoice_sha256 FROM payment_attempts WHERE pay_row_id={pid}")
+                    try:
+                        sql(f"UPDATE payment_attempts SET wallet_invoice_sha256=REPEAT('0',64) WHERE pay_row_id={pid}")
+                        assert php(mode,'success_payment_original',id=op) is None
+                        assert php(mode,'success_audience_fact',definitions=[condition],now=int(time.time()))==[None]
+                    finally:sql(f"UPDATE payment_attempts SET wallet_invoice_sha256='{pin}' WHERE pay_row_id={pid}")
+                    assert php(mode,'success_audience_fact',definitions=[condition],now=int(time.time()))==[True]
+                    assert finance()==before and len(requests)==calls
+                cases.append(mode+'_renewal_original_receipt_subject_proof_and_replay')
+                cases.append(mode+'_success_payment_history_original_receipt_wallet_and_unknown')
+            def payment_lifecycle_cases(mode):
+                uid=9301 if mode=='strict' else 9302
+                sql(f"INSERT INTO users(userid,name,username,wallet,date,isAdmin,first_start) VALUES ({uid},'Receipt fixture','receipt_{uid}',0,'1700000000',0,'sent')")
+                def draft(suffix):
+                    h=mode+'-lifecycle-'+suffix
+                    pid=php(mode,'checkout_insert',hash=h,type='INCREASE_WALLET',price=100,actor=uid)
+                    assert pid>0,(h,pid)
+                    return h,pid
+                def condition(status,basis='current',value=1,**kw):
+                    return dict(kind='payment_lifecycle',basis=basis,status=status,routes=['topup'],
+                        operator='exactly',value=value,**kw)
+                def facts(definitions,expected,now=None):
+                    before=finance();calls=len(requests)
+                    seen=php(mode,'success_audience_fact',definitions=definitions,owner=uid,now=now or int(time.time()))
+                    assert seen==expected,(mode,definitions,seen,expected)
+                    assert finance()==before and len(requests)==calls
+                recent=dict(kind='rolling',seconds=300)
+                bank=dict(methods=['bank_transfer']);hosted=dict(methods=['zarinpal'])
+                h,pid=draft('manual')
+                facts([condition('awaiting_payment'),condition('issued','event',0),condition('credited','event',0)],[True,True,True])
+                assert php(mode,'checkout_manual',pay=pid,actor=uid)
+                assert php(mode,'checkout_manual_start',pay=pid,actor=uid)
+                facts([condition('awaiting_receipt',payment=bank),condition('issued','event',payment=bank,period=recent),
+                       condition('receipt_started','event',payment=bank,period=recent),condition('verified',value=0)],[True]*4)
+                assert php(mode,'checkout_manual',pay=pid,actor=uid,submit=True)
+                facts([condition('receipt_review'),condition('credited',value=0)],[True,True])
+                r=php(mode,'checkout_approve',hash=h)
+                assert r['funding']=='wallet_only',r
+                assert php(mode,'checkout_approve',hash=h)['credit']['replayed']
+                facts([condition('credited'),condition('verified'),condition('credited','event',period=recent,payment=bank),
+                       condition('verified','event',period=recent),condition('receipt_review',value=0)],[True,True,True,True,True])
+                # Original credit time is not the request or update time.
+                old=int(time.time())-600
+                sql(f"UPDATE pays SET request_date={old},updated_at=FROM_UNIXTIME({old}) WHERE id={pid}")
+                facts([condition('credited','event',period=recent)],[True])
+                h2,p2=draft('hosted')
+                assert php(mode,'checkout_hosted_issue',pay=p2,actor=uid)['status']=='issued'
+                facts([condition('issued','event',payment=hosted),condition('issued','event',payment=hosted,period=recent),
+                       condition('awaiting_payment',payment=hosted),condition('credited',payment=hosted,value=0)],[True,True,True,True])
+                r=php(mode,'checkout_hosted_verify',pay=p2,actor=uid)
+                assert r['funding']=='wallet_only',r
+                facts([condition('credited',value=2),condition('credited','event',period=recent,payment=hosted),
+                       condition('verified','event',value=2),condition('verified','event',period=recent,payment=hosted)],[True,True,True,True])
+                h3,p3=draft('decline')
+                assert php(mode,'checkout_manual',pay=p3,actor=uid,submit=True)
+                assert php(mode,'checkout_reject',pay=p3,hash=h3,owner=uid)
+                facts([condition('declined',payment=bank),condition('credited',value=2),
+                       condition('declined','event',payment=bank,period=recent),condition('expired','event',value=0)],[True,True,True,True])
+                # The actual writer's expiry is not a synthetic event at
+                # the scheduled deadline or a later mutable update.
+                h4,p4=draft('expired')
+                sql(f"UPDATE pays SET draft_expires_at=UNIX_TIMESTAMP()-1 WHERE id={p4}")
+                assert php(mode,'checkout_expire_draft',pay=p4)
+                facts([condition('expired','event',period=recent),condition('expired','event',payment=bank,value=0)],[True,True])
+                # Expiry by newer replacement alone is not elapsed timeout.
+                h5,p5=draft('replaced');h6,p6=draft('newer')
+                assert php(mode,'checkout_expire_draft',pay=p5)
+                assert sql(f"SELECT IFNULL(local_expired_at_us,'NULL') FROM pays WHERE id={p5}")=='NULL'
+                facts([condition('expired','event',value=1)],[True])
+                # Legacy original terminal state retains unknown time.
+                sql(f"UPDATE pays SET local_transition_known=0,local_declined_at_us=NULL,local_declined_by=NULL WHERE id={p3}")
+                facts([condition('declined','event',payment=bank),condition('declined','event',payment=bank,period=recent)],[True,None])
+                # A late verified receipt changes current payment state
+                # without erasing the original local expiry event.
+                h7,p7=draft('late')
+                assert php(mode,'checkout_hosted_issue',pay=p7,actor=uid)['status']=='issued'
+                assert php(mode,'checkout_expire_invoice',pay=p7,clock=int(time.time())+86400*365)
+                expire_clock=sql(f"SELECT local_expired_at_us FROM pays WHERE id={p7}")
+                assert expire_clock.isdigit()
+                facts([condition('expired',payment=hosted),condition('expired','event',payment=hosted,period=recent)],[True,True])
+                assert php(mode,'checkout_hosted_verify',pay=p7,actor=uid)['funding']=='wallet_only'
+                assert php(mode,'checkout_hosted_verify',pay=p7,actor=uid)['credit']['replayed']
+                assert sql(f"SELECT local_expired_at_us FROM pays WHERE id={p7}")==expire_clock
+                facts([condition('expired',payment=hosted,value=0),condition('expired','event',payment=hosted,period=recent),
+                       condition('credited',payment=hosted,value=2)],[True,True,True])
+                # A contradictory pin is unknown, including on an exact-zero
+                # query; it never becomes an admitted negative observation.
+                pin=sql(f'SELECT wallet_invoice_sha256 FROM payment_attempts WHERE pay_row_id={pid}')
+                sql(f"UPDATE payment_attempts SET wallet_invoice_sha256=REPEAT('0',64) WHERE pay_row_id={pid}")
+                try:
+                    facts([condition('credited',payment=bank),condition('credited',payment=bank,value=0)],[None,None])
+                finally:sql(f"UPDATE payment_attempts SET wallet_invoice_sha256='{pin}' WHERE pay_row_id={pid}")
+                facts([condition('credited',payment=bank)],[True])
+                sql(f"INSERT INTO pays(hash_id,user_id,type,price,request_date,state) VALUES ('{mode}-lifecycle-legacy',{uid},'INCREASE_WALLET',100,1700000000,'paid')")
+                facts([condition('credited',value=3),condition('credited','event',value=3,period=recent)],[None,None])
+                cases.append(mode+'_payment_lifecycle_actual_receipt_and_retained_event_clocks')
+            def service_payment_choice_cases(mode):
+                old_states=sql("SELECT value FROM setting WHERE type='BOT_STATES'")
+                old_keys=sql("SELECT value FROM setting WHERE type='PAYMENT_KEYS'")
+                states=json.loads(old_states);keys=json.loads(old_keys)
+                states.update(walletState='on',cartToCartState='on',zarinpal='on',manualUsdtState='on')
+                keys.update(manualUsdtWalletBEP20='0x'+'a'*40,manualUsdtWalletTRC20='TNPeeaaFB7K9cmo4uQpcU32zGK8G1NYqeL',manualUsdtRateToman='100',zarinpal='fixture-merchant')
+                sql("UPDATE setting SET value='"+json.dumps(states)+"' WHERE type='BOT_STATES'; UPDATE setting SET value='"+json.dumps(keys)+"' WHERE type='PAYMENT_KEYS'")
+                ids={}
+                def rule(suffix,amount,priority,condition=None,kind='campaign',effect=None):
+                    name=mode+'-method-'+suffix
+                    cfg=dict(routes=['standard'],stack=True,scope=dict(plans=[7]))
+                    if condition is not None:cfg['transaction_conditions']=condition
+                    if effect is not None:cfg['volume']=dict(kind='fixed',value=effect)
+                    sql(f"INSERT INTO discounts(hash_id,rule_mode,title,rule_config,type,amount,expire_date,expire_count,can_use,priority) VALUES ('{name}','{kind}','{name}','{json.dumps(cfg)}','amount',{amount},0,50,-1,{priority})")
+                    ids[suffix]=int(sql(f"SELECT id FROM discounts WHERE hash_id='{name}'"))
+                    return name
+                def draft(suffix):
+                    h=mode+'-method-buy-'+suffix
+                    pid=php(mode,'checkout_insert',hash=h,type='BUY_SUB',price=100)
+                    assert pid>0,(suffix,last_diagnostics)
+                    return pid,h
+                def check(pid,expected):
+                    before=finance();r=php(mode,'checkout_method_view',pay=pid)
+                    assert r['historical'] and finance()==before,r
+                    assert {k:v['price'] for k,v in r['choices'].items()}==expected,r
+                    assert sql(f"SELECT COUNT(*) FROM discount_redemptions d JOIN service_operations o ON o.id=d.service_operation_id WHERE o.command_kind='checkout' AND o.command_ref='{pid}'")=='0'
+                    return r
+                def original(pid,method,network,price,expected):
+                    row=json.loads(sql(f"SELECT checkout_draft_context FROM pays WHERE id={pid}"))
+                    assert 'service_offers' not in row and row['service_payment']['method']==method and row['service_payment']['network']==network,row
+                    assert sql(f"SELECT price FROM pays WHERE id={pid}")==str(price)
+                    op=int(sql(f"SELECT checkout_operation_id FROM pays WHERE id={pid}"))
+                    payload=json.loads(sql(f"SELECT quote_payload FROM service_operations WHERE id={op}"))['request']
+                    assert payload['price']==price and payload['policy']['service_payment']==row['service_payment'],payload
+                    actual={int(i) for i in sql(f"SELECT discount_id FROM discount_redemptions WHERE service_operation_id={op}").splitlines()}
+                    assert actual=={ids[x] for x in expected},(actual,expected)
+                    return op
+                def complete(op):
+                    for stage in ('applied','completed'):step(mode,op,stage)
+                try:
+                    method=lambda name:dict(kind='transaction_method',value=[name])
+                    trc=dict(kind='all',conditions=[method('manual_usdt'),dict(kind='transaction_network',value=['TRC20'])])
+                    rule('bank',20,1030,method('bank_transfer'),effect=2)
+                    rule('hosted',10,1020,method('zarinpal'))
+                    rule('trc',30,1010,trc)
+                    rule('ordinary',5,1000)
+                    code=rule('coupon',10,0,dict(kind='any',conditions=[method('bank_transfer'),trc]),'coupon')
+                    prices={'B':80,'Z':90,'b':95,'c':70,'W':95}
+                    # Read-only scenario uses the actual selected choice and
+                    # must agree with the frozen checkout without holding it.
+                    before=finance()
+                    req=dict(customer_id=1001,route='standard',plan_id=7,quantity=1,purchase_mode='none')
+                    unknown=php(mode,'commercial_quote',request=req)['ordinary']
+                    assert unknown['status']=='conditional' and unknown['final_price_toman'] is None,unknown
+                    for method_name,network,amount in [('bank_transfer',None,70),('manual_usdt','TRC20',60),
+                        ('manual_usdt','BEP20',95),('wallet',None,95),('zarinpal',None,90)]:
+                        observed=php(mode,'commercial_quote',request=dict(req,payment=dict(method=method_name,network=network),coupon_code=code))['ordinary']
+                        assert observed['final_price_toman']==amount and observed['payment']['selected_availability']=='available',observed
+                    assert finance()==before
+                    pid,h=draft('bank')
+                    check(pid,prices)
+                    r=php(mode,'checkout_discount',pay=pid,code=code)
+                    assert r['success'] and r['conditional'],r
+                    with_coupon=dict(prices,B=70,c=60)
+                    check(pid,with_coupon)
+                    changed=sql(f"SELECT hash_id FROM pays WHERE id={pid}")
+                    assert changed!=h
+                    assert php(mode,'checkout_discount_remove',pay=pid,hash=changed)
+                    check(pid,prices)
+                    r=php(mode,'checkout_discount',pay=pid,code=code);assert r['success'],r
+                    h=sql(f"SELECT hash_id FROM pays WHERE id={pid}")
+                    assert php(mode,'checkout_manual',pay=pid,submit=True)
+                    op=original(pid,'bank_transfer',None,70,['bank','coupon'])
+                    sql(f"UPDATE discounts SET amount=25 WHERE id={ids['bank']}")
+                    assert php(mode,'checkout_manual',pay=pid,submit=False)==False # receipt is already in review
+                    r=php(mode,'checkout_approve',hash=h)
+                    assert r['funding']=='funded',r
+                    assert php(mode,'checkout_approve',hash=h)['credit']['replayed']
+                    complete(op)
+                    assert sql(f"SELECT COUNT(*) FROM discount_redemptions WHERE service_operation_id={op} AND state='consumed'")=='2'
+                    # Changed original offer is rejected before any hold or debit.
+                    sql(f"UPDATE discounts SET amount=20 WHERE id={ids['bank']}")
+                    pid,h=draft('stale')
+                    check(pid,prices);money=finance()
+                    sql(f"UPDATE discounts SET amount=25 WHERE id={ids['bank']}")
+                    php(mode,'checkout_manual',pay=pid,expect_error='discount_quote_changed')
+                    assert finance()==money and sql(f"SELECT COUNT(*) FROM payment_attempts WHERE pay_row_id={pid}")=='0'
+                    # Ordinary method remains available at its own frozen price.
+                    r=php(mode,'checkout_wallet',hash=h)
+                    assert r['status']=='funded',r
+                    op=original(pid,'wallet',None,95,['ordinary'])
+                    assert php(mode,'checkout_wallet',hash=h)['status']=='already_funded'
+                    complete(op)
+                    sql(f"UPDATE discounts SET amount=20 WHERE id={ids['bank']}")
+                    pid,h=draft('network')
+                    check(pid,prices)
+                    assert php(mode,'checkout_manual',pay=pid,method='manual_usdt',network='TRC20',submit=True)
+                    op=original(pid,'manual_usdt','TRC20',70,['trc'])
+                    r=php(mode,'checkout_approve',hash=h);assert r['funding']=='funded',r
+                    complete(op)
+                    pid,h=draft('hosted')
+                    check(pid,prices)
+                    assert php(mode,'checkout_hosted_issue',pay=pid,actor=1001)['status']=='issued'
+                    op=original(pid,'zarinpal',None,90,['hosted'])
+                    assert sql("SELECT amount FROM fixture_addon_merchant WHERE action='issue' ORDER BY id DESC LIMIT 1")=='90'
+                    r=php(mode,'checkout_hosted_verify',pay=pid,actor=1001);assert r['funding']=='funded',r
+                    assert php(mode,'checkout_hosted_verify',pay=pid,actor=1001)['credit']['replayed']
+                    complete(op)
+                    # A selected Wallet-only zero offer retains free
+                    # confirmation even if the monetary Wallet method is off.
+                    rule('free',100,1100,method('wallet'))
+                    states['walletState']='off'
+                    sql("UPDATE setting SET value='"+json.dumps(states)+"' WHERE type='BOT_STATES'")
+                    pid,h=draft('free')
+                    check(pid,dict(prices,W=0))
+                    r=php(mode,'checkout_wallet',hash=h);assert r['status']=='funded',r
+                    op=original(pid,'wallet',None,0,['free']);complete(op)
+                    assert sql(f"SELECT COUNT(*) FROM wallet_entries WHERE source_kind='service_debit' AND source_ref='{op}'")=='0'
+                finally:
+                    if ids:sql("UPDATE discounts SET is_active=0 WHERE id IN ("+','.join(map(str,ids.values()))+")")
+                    sql("UPDATE setting SET value='"+old_states.replace("'","''")+"' WHERE type='BOT_STATES'; UPDATE setting SET value='"+old_keys.replace("'","''")+"' WHERE type='PAYMENT_KEYS'")
+                cases.append(mode+'_service_payment_choice_actual_campaign_coupon_wallet_manual_hosted')
+            def current_benefit_pattern_cases(mode):
+                uid=9401 if mode=='strict' else 9402
+                sql(f"INSERT INTO users(userid,name,username,wallet,date,isAdmin,first_start) VALUES ({uid},'Pattern fixture','pattern_{uid}',10000,'1700000000',0,'sent')")
+                old_price=int(sql('SELECT price FROM server_plans WHERE id=7'))
+                ids=[]
+                def rule(kind,label,pattern,priority=0):
+                    code=mode+'-tier-'+label
+                    cfg=dict(routes=['standard'],stack=True,scope=dict(plans=[7]),benefit_pattern=pattern)
+                    sql(f"INSERT INTO discounts(hash_id,rule_mode,title,rule_config,type,amount,expire_date,expire_count,can_use,priority) VALUES ('{code}','{kind}','{code}','{json.dumps(cfg)}','amount',0,0,-1,-1,{priority})")
+                    rid=int(sql(f"SELECT id FROM discounts WHERE hash_id='{code}'"));ids.append(rid)
+                    return rid,code
+                def draft(label,price):
+                    sql(f"UPDATE server_plans SET price={price} WHERE id=7")
+                    h=mode+'-tier-order-'+label
+                    pid=php(mode,'checkout_insert',hash=h,type='BUY_SUB',price=price,actor=uid)
+                    assert pid>0,(pid,price,last_diagnostics)
+                    return pid,h
+                def view(pid):
+                    before=finance()
+                    r=php(mode,'checkout_method_view',pay=pid,actor=uid)
+                    assert r['historical'] and finance()==before,r
+                    return r['context']
+                money=lambda amount,typ='amount',**kw:dict(type=typ,amount=amount,**kw)
+                tier=lambda t,**e:dict(threshold=t,effects=e)
+                pattern=dict(kind='tiers',metric='price',maximum=150,tiers=[
+                    tier(50,money=money(5)),tier(100,money=money(20,'percent',cap=15),volume=dict(kind='fixed',value=2)),
+                    tier(125,money=money(25),days=dict(kind='fixed',value=3))])
+                try:
+                    rid,_=rule('campaign','campaign',pattern,20000)
+                    for amount,price,threshold in [(49,49,None),(50,45,50),(99,94,50),(100,85,100),(124,109,100),(125,100,125),(150,125,125),(151,151,None)]:
+                        pid,h=draft(str(amount),amount)
+                        c=view(pid);f=c.get('campaign')
+                        assert (f['pattern']['threshold'] if f else None)==threshold,c
+                        assert int(sql(f"SELECT price FROM pays WHERE id={pid}"))==price,c
+                    # Same engine, coupon stage uses price after campaign.
+                    cid,code=rule('coupon','coupon',dict(kind='tiers',metric='price',tiers=[
+                        tier(85,days=dict(kind='fixed',value=2))]))
+                    pid,h=draft('stack',100)
+                    r=php(mode,'checkout_discount',pay=pid,code=code,actor=uid)
+                    assert r['success'] and r['price']==85 and r['bonus_days']==2,r
+                    c=view(pid);assert c['campaign']['pattern']['value']==100 and c['discounts'][0]['pattern']['value']==85,c
+                    h=sql(f"SELECT hash_id FROM pays WHERE id={pid}")
+                    # Edit after display: fail before holds/debit; restore
+                    # terms to issue and prove original grants survive edits.
+                    changed=dict(pattern,tiers=[*pattern['tiers'][:1],tier(100,money=money(16)),*pattern['tiers'][2:]])
+                    sql(f"UPDATE discounts SET rule_config=JSON_SET(rule_config,'$.benefit_pattern',JSON_EXTRACT('{json.dumps(changed)}','$')) WHERE id={rid}")
+                    before=finance()
+                    php(mode,'checkout_wallet',hash=h,actor=uid,expect_error='discount_quote_changed')
+                    assert finance()==before and sql(f"SELECT checkout_operation_id IS NULL FROM pays WHERE id={pid}")=='1'
+                    sql(f"UPDATE discounts SET rule_config=JSON_SET(rule_config,'$.benefit_pattern',JSON_EXTRACT('{json.dumps(pattern)}','$')) WHERE id={rid}")
+                    r=php(mode,'checkout_wallet',hash=h,actor=uid);assert r['status']=='funded',r
+                    op=r['operation']
+                    q=json.loads(sql(f"SELECT quote_payload FROM service_operations WHERE id={op}"))['request']
+                    assert (q['price'],q['days'],q['volume'])==(85,32,4),q
+                    assert q['policy']['campaign']['pattern']==c['campaign']['pattern']
+                    assert q['policy']['discounts'][0]['pattern']==c['discounts'][0]['pattern']
+                    sql(f"UPDATE discounts SET is_active=0 WHERE id IN ({rid},{cid})")
+                    assert php(mode,'checkout_wallet',hash=h,actor=uid)['status']=='already_funded'
+                    for stage in ('applied','completed'):step(mode,op,stage)
+                    assert sql(f"SELECT COUNT(*) FROM discount_redemptions WHERE service_operation_id={op} AND state='consumed'")=='2'
+                    assert sql(f"SELECT wallet FROM users WHERE userid={uid}")=='9915'
+                    # Retained customer history is separate from the
+                    # proposed transaction and from already-held operations.
+                    history=dict(kind='activity',metrics=['success_buy'],measure='count')
+                    historical=dict(kind='tiers',metric='history',history=history,tiers=[
+                        tier(1,money=money(10)),tier(2,money=money(20))])
+                    hid,_=rule('campaign','history',historical,20001)
+                    first,hfirst=draft('history-first',100)
+                    c=view(first)
+                    assert c['campaign']['pattern']['value']==1 and c['campaign']['pattern']['threshold']==1,c
+                    assert sql(f"SELECT price FROM pays WHERE id={first}")=='90'
+                    r=php(mode,'checkout_wallet',hash=hfirst,actor=uid);assert r['status']=='funded',r
+                    hop=r['operation']
+                    # Another draft may replace an unissued draft, but not
+                    # the already funded original service command.
+                    second,hsecond=draft('history-pending',100)
+                    c=view(second)
+                    assert c['campaign']['pattern']['value']==1 and c['campaign']['pattern']['threshold']==1,c
+                    assert sql(f"SELECT price FROM pays WHERE id={second}")=='90'
+                    for stage in ('applied','completed'):step(mode,hop,stage)
+                    # Historical viewing is still the original offer;
+                    # new admission cannot silently reprice it.
+                    assert view(second)['campaign']['pattern']['value']==1
+                    before=finance()
+                    php(mode,'checkout_wallet',hash=hsecond,actor=uid,expect_error='discount_quote_changed')
+                    assert finance()==before
+                    fourth,hfourth=draft('history-next',100)
+                    c=view(fourth)
+                    assert c['campaign']['pattern']['value']==2 and c['campaign']['pattern']['threshold']==2,c
+                    assert sql(f"SELECT price FROM pays WHERE id={fourth}")=='80'
+                    assert php(mode,'checkout_wallet',hash=hfirst,actor=uid)['status']=='already_funded'
+                    sql(f"UPDATE discounts SET is_active=0 WHERE id={hid}")
+                    # Candidate is prospective, never a completed event. The
+                    # same third-operation identity cannot be held twice.
+                    recurring=dict(historical,candidate=True,cadence=dict(kind='every',interval=3))
+                    mid,_=rule('campaign','milestone',recurring,20002)
+                    pid,h=draft('milestone-reserve',100);fact=view(pid)['campaign']
+                    assert fact['pattern']['value']==3 and fact['award']==dict(scope='customer',cycle='lifetime',milestone='3'),fact
+                    funded=php(mode,'checkout_wallet',hash=h,actor=uid);assert funded['status']=='funded',funded
+                    midop=funded['operation']
+                    key=sql(f"SELECT award_key FROM discount_redemptions WHERE service_operation_id={midop} AND discount_id={mid}")
+                    assert len(key)==64 and sql(f"SELECT CONCAT(state,':',award_state,':',award_active_key) FROM discount_redemptions WHERE service_operation_id={midop} AND discount_id={mid}")=='consumed:reserved:'+key
+                    pending,hpending=draft('milestone-pending',100)
+                    assert view(pending).get('campaign') is None and sql(f"SELECT price FROM pays WHERE id={pending}")=='100'
+                    # Pause/edit is not a new campaign or a new award cycle.
+                    changed=dict(recurring,tiers=[tier(1,money=money(15)),tier(2,money=money(25))])
+                    sql(f"UPDATE discounts SET rule_config=JSON_SET(rule_config,'$.benefit_pattern',JSON_EXTRACT('{json.dumps(changed)}','$')),is_active=0 WHERE id={mid}")
+                    assert php(mode,'checkout_wallet',hash=h,actor=uid)['status']=='already_funded'
+                    for stage in ('applied','completed'):step(mode,midop,stage)
+                    assert sql(f"SELECT CONCAT(state,':',award_state,':',award_active_key) FROM discount_redemptions WHERE service_operation_id={midop} AND discount_id={mid}")=='consumed:earned:'+key
+                    sql(f"UPDATE discounts SET is_active=1 WHERE id={mid}")
+                    after,hafter=draft('milestone-fourth',100)
+                    assert view(after).get('campaign') is None
+                    assert sql(f"SELECT COUNT(*) FROM discount_redemptions WHERE discount_id={mid}")=='1'
+                    sql(f"UPDATE discounts SET is_active=0 WHERE id={mid}")
+                    # Unfunded external cancellation releases a reserved
+                    # milestone without deleting its original evidence.
+                    once=dict(pattern,cadence=dict(kind='once'))
+                    oid,_=rule('campaign','milestone-once',once,20003)
+                    pid,h=draft('once-manual',100)
+                    assert php(mode,'checkout_manual',pay=pid,actor=uid,submit=True)
+                    rejected=int(sql(f"SELECT checkout_operation_id FROM pays WHERE id={pid}"))
+                    key=sql(f"SELECT award_active_key FROM discount_redemptions WHERE service_operation_id={rejected} AND discount_id={oid}")
+                    assert len(key)==64
+                    assert sql(f"SELECT CONCAT(state,':',award_state) FROM discount_redemptions WHERE service_operation_id={rejected} AND discount_id={oid}")=='held:reserved'
+                    assert php(mode,'checkout_reject',pay=pid,hash=h,owner=uid)
+                    assert sql(f"SELECT CONCAT(state,':',award_state,':',award_key,':',award_active_key IS NULL) FROM discount_redemptions WHERE service_operation_id={rejected} AND discount_id={oid}")=='released:released:'+key+':1'
+                    pid,h=draft('once-retry',100)
+                    assert view(pid)['campaign']['award']['milestone']=='once'
+                    retry=php(mode,'checkout_wallet',hash=h,actor=uid);assert retry['status']=='funded',retry
+                    op=retry['operation']
+                    assert sql(f"SELECT award_active_key FROM discount_redemptions WHERE service_operation_id={op} AND discount_id={oid}")==key
+                    for stage in ('applied','completed'):step(mode,op,stage)
+                    assert sql(f"SELECT CONCAT(state,':',award_state) FROM discount_redemptions WHERE service_operation_id={op} AND discount_id={oid}")=='consumed:earned'
+                    after,hafter=draft('once-done',100)
+                    assert view(after).get('campaign') is None
+                finally:
+                    if ids:sql("UPDATE discounts SET is_active=0 WHERE id IN ("+','.join(map(str,ids))+")")
+                    sql(f"UPDATE server_plans SET price={old_price} WHERE id=7")
+                cases.append(mode+'_current_transaction_tier_original_quote_and_coupon_stage')
+                cases.append(mode+'_candidate_milestone_original_reservation_and_success')
+
+            def service_reward_cases(mode):
+                nonlocal subject_race
+                uid=9451 if mode=='strict' else 9452
+                sql(f"INSERT INTO users(userid,name,username,wallet,date,isAdmin,first_start) VALUES ({uid},'Reward fixture','reward_{uid}',10000,'1700000000',0,'sent')")
+                old_price=int(sql('SELECT price FROM server_plans WHERE id=7'));ids=[]
+                def rule(kind,label,config,amount,typ='amount',quota=-1,priority=26000,limit=-1):
+                    code=mode+'-reward-'+label
+                    sql(f"INSERT INTO discounts(hash_id,rule_mode,title,rule_config,type,amount,expire_date,expire_count,can_use,priority) VALUES ('{code}','{kind}','{code}','{json.dumps(config)}','{typ}',{amount},0,{quota},{limit},{priority})")
+                    rid=int(sql(f"SELECT id FROM discounts WHERE hash_id='{code}'"));ids.append(rid);return rid,code
+                def draft(label,owner=uid):
+                    h=mode+'-reward-draft-'+label
+                    pid=php(mode,'checkout_insert',hash=h,type='BUY_SUB',price=100,actor=owner)
+                    assert pid>0,(pid,last_diagnostics)
+                    return pid,h
+                def view(pid,owner=uid):
+                    before=finance()
+                    r=php(mode,'checkout_method_view',pay=pid,actor=owner)
+                    assert r['historical'] and finance()==before,r
+                    return r['context']
+                def claim(op,rid):
+                    return sql(f"SELECT CONCAT(state,':',IFNULL(award_state,'none'),':',service_reward_toman,':',wallet_entry_id IS NOT NULL) FROM discount_redemptions WHERE service_operation_id={op} AND discount_id={rid}")
+                def balance(owner=uid):return int(sql(f"SELECT wallet FROM users WHERE userid={owner}"))
+                cfg=dict(routes=['standard'],stack=True,scope=dict(plans=[7]))
+                try:
+                    sql("UPDATE server_plans SET price=100 WHERE id=7")
+                    cid,_=rule('campaign','discount',cfg,20)
+                    coupon,code=rule('coupon','coupon',cfg,10)
+                    history=dict(kind='activity',metrics=['success_buy'],measure='sum')
+                    pattern=dict(kind='tiers',metric='history',history=history,candidate=True,cadence=dict(kind='once'),
+                        tiers=[dict(threshold=70,effects=dict(money=dict(type='percent',amount=50,cap=35))),
+                               dict(threshold=80,effects=dict(money=dict(type='percent',amount=50,cap=40)))])
+                    rid,_=rule('reward','net',dict(cfg,benefit_pattern=pattern),0,quota=2)
+                    pid,h=draft('net')
+                    c=view(pid)
+                    assert c['service_reward']['base']==80 and c['service_reward']['reward']==40 and c['service_reward']['pattern']['value']==80,c
+                    applied=php(mode,'checkout_discount',pay=pid,code=code,actor=uid)
+                    assert applied['success'] and applied['price']==70,applied
+                    c=view(pid);fact=c['service_reward']
+                    assert fact['base']==70 and fact['reward']==35 and fact['pattern']['value']==70,c
+                    h=sql(f"SELECT hash_id FROM pays WHERE id={pid}")
+                    # Promise changed after display: preserve the original
+                    # debit and no reserve, not silent reduction of reward.
+                    sql(f"UPDATE discounts SET rule_config=JSON_SET(rule_config,'$.benefit_pattern.tiers[0].effects.money.cap',34) WHERE id={rid}")
+                    before=finance()
+                    php(mode,'checkout_wallet',hash=h,actor=uid,expect_error='discount_quote_changed')
+                    assert finance()==before
+                    sql(f"UPDATE discounts SET rule_config='{json.dumps(dict(cfg,benefit_pattern=pattern))}' WHERE id={rid}")
+                    r=php(mode,'checkout_wallet',hash=h,actor=uid)
+                    assert r['status']=='funded',r
+                    op=r['operation']
+                    assert balance()==9930 and claim(op,rid)=='held:reserved:35:0'
+                    assert sql(f"SELECT expire_count FROM discounts WHERE id={rid}")=='2'
+                    report=php(mode,'promotion_report',rule=rid)
+                    assert report['promised']==35 and report['pending']==0 and report['bonus']==0 and report['unknown']==0,report
+                    assert not sql("SELECT id FROM wallet_entries WHERE source_kind='wallet_service_reward' AND userid="+str(uid))
+                    # Another original cannot reserve the same milestone
+                    # even though ordinary service and allowance remain.
+                    pid2,h2=draft('pending')
+                    assert 'service_reward' not in view(pid2)
+                    sql(f"UPDATE discounts SET is_active=0 WHERE id IN ({cid},{coupon},{rid})")
+                    step(mode,op,'applied')
+                    # Local credit failure AFTER successful service must
+                    # not roll back completed stage or repeat Native work.
+                    sql("CREATE TRIGGER fixture_service_cashback_fail BEFORE INSERT ON wallet_entries FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture reward post failure'")
+                    try:step(mode,op,'completed')
+                    finally:sql("DROP TRIGGER fixture_service_cashback_fail")
+                    assert claim(op,rid)=='held:earned:35:0' and balance()==9930
+                    pending=int(sql(f"SELECT id FROM payment_followup_intents WHERE service_operation_id={op} AND stage='service_reward_pending' AND role='service_customer'"))
+                    # Actual outbox dispatch uses the original earned claim.
+                    assert php(mode,'followup',id=pending)=='acknowledged'
+                    assert sql(f"SELECT COUNT(*) FROM payment_followup_intents WHERE service_operation_id={op} AND stage='service_reward_pending'")=='1'
+
+                    assert sql(f"SELECT successful_at_us IS NOT NULL FROM service_operations WHERE id={op}")=='1'
+                    report=php(mode,'promotion_report',rule=rid)
+                    assert report['promised']==0 and report['pending']==35 and report['bonus']==0 and report['unknown']==0,report
+                    wire=len(requests);assert php(mode,'service_reward_recover')>=1
+                    assert len(requests)==wire and claim(op,rid)=='consumed:earned:35:1' and balance()==9965
+                    assert sql(f"SELECT expire_count FROM discounts WHERE id={rid}")=='1'
+                    report=php(mode,'promotion_report',rule=rid)
+                    assert report['promised']==0 and report['pending']==0 and report['bonus']==35 and report['unknown']==0 and report['net']==70,report
+                    assert php(mode,'service_reward_settle',id=op,actor=uid)['status']=='credited'
+                    assert balance()==9965 and len(requests)==wire
+                    assert php(mode,'followup',id=pending)=='acknowledged'
+                    assert sql(f"SELECT COUNT(*) FROM payment_followup_intents WHERE service_operation_id={op} AND stage='service_reward_pending'")=='1'
+
+                    assert sql(f"SELECT COUNT(*) FROM wallet_entries WHERE source_kind='wallet_service_reward' AND userid={uid} AND delta_toman=35")=='1'
+                    entry=int(sql(f"SELECT wallet_entry_id FROM discount_redemptions WHERE service_operation_id={op} AND discount_id={rid}"))
+                    assert sql(f"SELECT COUNT(*) FROM payment_followup_intents WHERE wallet_entry_id={entry} AND role='customer'")=='1'
+                    assert php(mode,'checkout_wallet',hash=h,actor=uid)['status']=='already_funded'
+                    sql(f"UPDATE discounts SET is_active=1 WHERE id={rid}")
+                    pid3,h3=draft('earned');assert 'service_reward' not in view(pid3)
+                    sql(f"UPDATE discounts SET is_active=0 WHERE id={rid}")
+                    # Explicit method scope uses actual original receipt,
+                    # not external value as a second financial base.
+                    method=dict(kind='transaction_method',value=['bank_transfer'])
+                    once=dict(kind='tiers',metric='price',cadence=dict(kind='once'),tiers=[dict(threshold=0,effects=dict(money=dict(type='amount',amount=11)))])
+                    mrid,_=rule('reward','bank',dict(cfg,transaction_conditions=method,benefit_pattern=once),0)
+                    mp,mh=draft('manual-cancel')
+                    offers=view(mp)['service_offers']
+                    assert offers['bank_transfer:']['reward']['reward']==11 and 'reward' not in offers['wallet:'],offers
+                    assert php(mode,'checkout_manual',pay=mp,actor=uid,submit=True)
+                    mop=int(sql(f"SELECT checkout_operation_id FROM pays WHERE id={mp}"))
+                    assert claim(mop,mrid)=='held:reserved:11:0'
+                    assert php(mode,'checkout_reject',pay=mp,hash=mh,owner=uid)
+                    assert claim(mop,mrid)=='released:released:11:0'
+                    mp,mh=draft('manual-success')
+                    assert php(mode,'checkout_manual',pay=mp,actor=uid,submit=True)
+                    r=php(mode,'checkout_approve',hash=mh);assert r['funding']=='funded',r
+                    mop=int(sql(f"SELECT checkout_operation_id FROM pays WHERE id={mp}"))
+                    for stage in ('applied','completed'):step(mode,mop,stage)
+                    assert claim(mop,mrid)=='consumed:earned:11:1'
+                    assert sql(f"SELECT COUNT(*) FROM wallet_entries WHERE source_kind='wallet_service_reward' AND userid={uid} AND delta_toman=11")=='1'
+                    sql(f"UPDATE discounts SET is_active=0 WHERE id={mrid}")
+                    # One managed subscription allowance, independent of the customer allowance.
+                    order=int(sql(f"SELECT order_id FROM service_effects WHERE source_kind='service_operation' AND source_ref='{op}'"))
+                    other=int(sql(f"SELECT order_id FROM service_effects WHERE source_kind='service_operation' AND source_ref='{mop}'"))
+                    for oid in (order,other):
+                        native(oid)['expire']=int(time.time())+7200
+                    srid,_=rule('reward','subject-quota',dict(routes=['renew'],stack=True,scope=dict(plans=[7]),subject_limit=1),7)
+                    def renew(label,oid,owner=uid):
+                        h=mode+'-reward-renew-'+label
+                        pid=php(mode,'checkout_insert',hash=h,type='RENEW_ACCOUNT',price=100,actor=owner,order=oid)
+                        assert pid>0,(pid,last_diagnostics)
+                        return pid,h
+                    first,fh=renew('reserve',order)
+                    assert view(first)['service_reward']['reward']==7
+                    assert php(mode,'checkout_manual',pay=first,actor=uid,submit=True)
+                    firstop=int(sql(f"SELECT checkout_operation_id FROM pays WHERE id={first}"))
+                    assert claim(firstop,srid)=='held:none:7:0'
+                    second,sh=renew('held',order)
+                    assert 'service_reward' not in view(second)
+                    independent,ih=renew('other',other)
+                    assert view(independent)['service_reward']['reward']==7
+                    assert php(mode,'checkout_reject',hash=fh,pay=first,owner=uid)
+                    assert claim(firstop,srid)=='released:none:7:0'
+                    again,ah=renew('after-release',order)
+                    assert view(again)['service_reward']['reward']==7
+                    rr=php(mode,'checkout_wallet',hash=ah,actor=uid)
+                    assert rr['status']=='funded',rr
+                    renewop=rr['operation']
+                    for stage in ('progressed','progressed','applied','completed'):step(mode,renewop,stage)
+                    assert claim(renewop,srid)=='consumed:none:7:1'
+                    blocked,bh=renew('consumed',order)
+                    assert 'service_reward' not in view(blocked)
+                    independent,ih=renew('other-after-consumed',other)
+                    assert view(independent)['service_reward']['reward']==7
+                    sql(f"UPDATE discounts SET is_active=0 WHERE id={srid}")
+                    # A partial bulk purchase earns only explicitly authorized retained items.
+                    prev_states=sql("SELECT value FROM setting WHERE type='BOT_STATES'")
+                    prev_agent=sql(f"SELECT CONCAT(is_agent,':',IFNULL(discount_percent,'')) FROM users WHERE userid={uid}")
+                    try:
+                        sql("UPDATE setting SET value=JSON_SET(value,'$.agencyState','on','$.sellState','on') WHERE type='BOT_STATES'")
+                        sql(f"""UPDATE users SET is_agent=1,discount_percent='{{"normal":0}}' WHERE userid={uid}""")
+                        bulk_campaign,_=rule('campaign','bulk-price',cfg,200)
+                        for per_item,label in ((True,'partial'),(False,'full-only')):
+                            config=dict(cfg,reward_delivery='per_item') if per_item else cfg
+                            partial_pattern=dict(kind='tiers',metric='price',tiers=[dict(threshold=0,effects=dict(money=dict(type='percent',amount=50,cap=45)))])
+                            pr,_=rule('reward',label,dict(config,benefit_pattern=partial_pattern),0,quota=2)
+                            h=mode+'-reward-bulk-'+label
+                            pid=php(mode,'checkout_insert',hash=h,type='BUY_SUB',price=300,actor=uid,quantity=3,agent_bought=1)
+                            assert pid>0,(pid,last_diagnostics)
+                            c=view(pid);assert c['service_reward']['base']==100 and c['service_reward']['reward']==45,c
+                            before=balance()
+                            funded=php(mode,'checkout_wallet',hash=h,actor=uid)
+                            assert funded['status']=='funded',funded
+                            po=funded['operation']
+                            assert balance()==before-100
+                            step(mode,po,'applied');step(mode,po,'progressed')
+                            faults.append('get_unavailable');step(mode,po,'pending','pg_vendor_unavailable')
+                            plan=php(mode,'resolution_preview',id=po,decision='refunded')
+                            assert plan['refund']==66 and plan['cancel_count']==2,plan
+                            sql("CREATE TRIGGER fixture_partial_cashback_fail BEFORE INSERT ON wallet_entries FOR EACH ROW SET NEW.delta_toman=IF(NEW.source_kind='wallet_service_reward',0,NEW.delta_toman)")
+                            try:
+                                resolved=php(mode,'resolve',id=po,decision='refunded',token=plan['token'])
+                                assert resolved==dict(status='refunded',refund=66,retained=1,cancelled=2),resolved
+                            finally:sql("DROP TRIGGER fixture_partial_cashback_fail")
+                            assert balance()==before-34
+                            assert sql(f"SELECT successful_at_us IS NULL FROM service_operations WHERE id={po}")=='1'
+                            report=php(mode,'promotion_report',rule=pr)
+                            if per_item:
+                                assert claim(po,pr)=='held:none:17:0'
+                                assert report['partial']==1 and report['completed']==0 and report['pending']==17 and report['net']==34 and report['unknown']==0,report
+                                wire=len(requests)
+                                assert php(mode,'service_reward_recover')>=1
+                                assert len(requests)==wire and balance()==before-17 and claim(po,pr)=='consumed:none:17:1'
+                                report=php(mode,'promotion_report',rule=pr)
+                                assert report['partial']==1 and report['completed']==0 and report['bonus']==17 and report['pending']==0 and report['unknown']==0,report
+                                assert php(mode,'service_reward_settle',id=po,actor=uid)['status']=='credited' and balance()==before-17
+                            else:
+                                assert claim(po,pr)=='released:none:45:0'
+                                assert report['partial']==0 and report['completed']==0 and report['bonus']==0 and report['unknown']==0,report
+                            assert php(mode,'resolve',id=po,decision='refunded',token=plan['token'])['status']=='stale'
+                            sql(f"UPDATE discounts SET is_active=0 WHERE id={pr}")
+                    finally:
+                        sql("UPDATE setting SET value='"+prev_states.replace("'","''")+"' WHERE type='BOT_STATES'")
+                        ag,discount=prev_agent.split(':',1)
+                        sql(f"UPDATE users SET is_agent={ag},discount_percent='"+discount.replace("'","''")+f"' WHERE userid={uid}")
+                    sql(f"UPDATE discounts SET is_active=0 WHERE id={bulk_campaign}")
+                    # Both credits are genuinely earned; fail only the local
+                    # ledger write, then keep the oldest claim broken.
+                    frid,_=rule('reward','fairness',cfg,7)
+                    before=balance();ops=[];claims=[]
+                    sql("CREATE TRIGGER fixture_fair_reward_fail BEFORE INSERT ON wallet_entries FOR EACH ROW SET NEW.delta_toman=IF(NEW.source_kind='wallet_service_reward',0,NEW.delta_toman)")
+                    try:
+                        for label in ('first','second'):
+                            pid,h=draft('fair-'+label)
+                            assert view(pid)['service_reward']['reward']==7
+                            r=php(mode,'checkout_wallet',hash=h,actor=uid)
+                            assert r['status']=='funded',r
+                            op=r['operation'];ops.append(op)
+                            for stage in ('applied','completed'):step(mode,op,stage)
+                            assert claim(op,frid)=='held:none:7:0'
+                            claims.append(int(sql(f"SELECT id FROM discount_redemptions WHERE service_operation_id={op} AND discount_id={frid}")))
+                    finally:sql('DROP TRIGGER fixture_fair_reward_fail')
+                    assert balance()==before-200 and claims[0]<claims[1]
+                    assert sql(f"SELECT COUNT(*) FROM discount_redemptions WHERE id IN ({claims[0]},{claims[1]}) AND recovery_order_at IS NOT NULL")=='2'
+                    first_order=sql(f"SELECT recovery_order_at FROM discount_redemptions WHERE id={claims[0]}")
+                    wire=len(requests)
+                    sql(f"CREATE TRIGGER fixture_fair_reward_fail BEFORE INSERT ON wallet_entries FOR EACH ROW SET NEW.delta_toman=IF(NEW.source_kind='wallet_service_reward' AND NEW.source_ref='{claims[0]}',0,NEW.delta_toman)")
+                    try:
+                        assert php(mode,'service_reward_recover',limit=1,expect_diagnostic=dict(event='achbot.finance.service_reward_deferred',service_operation_id=ops[0]))==0
+                        assert sql(f"SELECT recovery_order_at FROM discount_redemptions WHERE id={claims[0]}")>first_order
+                        assert php(mode,'service_reward_recover',limit=1)==1
+                        assert claim(ops[0],frid)=='held:none:7:0' and claim(ops[1],frid)=='consumed:none:7:1'
+                        assert balance()==before-193 and len(requests)==wire
+                    finally:sql('DROP TRIGGER fixture_fair_reward_fail')
+                    assert php(mode,'service_reward_recover',limit=1)==1
+                    assert php(mode,'service_reward_recover',limit=1)==0
+                    assert claim(ops[0],frid)=='consumed:none:7:1' and balance()==before-186 and len(requests)==wire
+                    assert sql(f"SELECT COUNT(*) FROM wallet_entries WHERE source_kind='wallet_service_reward' AND source_ref IN ('{claims[0]}','{claims[1]}') AND delta_toman=7")=='2'
+                    sql(f"UPDATE discounts SET is_active=0 WHERE id={frid}")
+                    renew_cfg=dict(routes=['renew'],stack=True,scope=dict(plans=[7]))
+                    def complete_renew(op):
+                        for stage in ('progressed','progressed','applied','completed'):step(mode,op,stage)
+                    def race_awards(label,rid,targets,amount,award_state='none'):
+                        nonlocal subject_race
+                        offers=[]
+                        for owner,oid in targets:
+                            p,h=renew(label+'-'+str(oid),oid,owner)
+                            assert view(p,owner)['service_reward']['reward']==amount
+                            offers.append((owner,oid,p,h))
+                        balances={owner:balance(owner) for owner,_ in targets}
+                        native_ids={native(oid)['id'] for _,oid in targets}
+                        assert len(native_ids)==2
+                        race=dict(ids=native_ids,seen=set(),barrier=threading.Barrier(2))
+                        def admit(offer):
+                            owner,oid,p,h=offer
+                            return php(mode,'checkout_wallet',hash=h,actor=owner,concurrent_reward_admission=True)
+                        subject_race=race
+                        try:
+                            with ThreadPoolExecutor(max_workers=2) as pool:
+                                results=list(pool.map(admit,offers))
+                        finally:subject_race=None
+                        assert race['seen']==native_ids,(race,results)
+                        winners=[i for i,r in enumerate(results) if r['ok'] and r['result']['status']=='funded']
+                        assert len(winners)==1,results
+                        win=winners[0];lose=1-win
+                        assert not results[lose]['ok'],results
+                        op=results[win]['result']['operation'];wo,_,wp,_=offers[win]
+                        lo,oid,lp,lh=offers[lose]
+                        assert claim(op,rid)==f'held:{award_state}:{amount}:0'
+                        assert sql(f"SELECT checkout_operation_id IS NULL FROM pays WHERE id={lp}")=='1'
+                        assert sql(f"SELECT COUNT(*) FROM discount_redemptions WHERE discount_id={rid}")=='1'
+                        # Even if the simultaneous SQL transaction was selected
+                        # as a deadlock victim, retry proves the real domain denial.
+                        before=finance()
+                        php(mode,'checkout_wallet',hash=lh,actor=lo,expect_error='discount_quote_changed')
+                        assert finance()==before
+                        assert balance(wo)==balances[wo]-100
+                        if lo!=wo:assert balance(lo)==balances[lo]
+                        ordinary,oh=renew(label+'-ordinary',oid,lo)
+                        assert 'service_reward' not in view(ordinary,lo)
+                        rr=php(mode,'checkout_wallet',hash=oh,actor=lo)
+                        assert rr['status']=='funded' and not claim(rr['operation'],rid),rr
+                        complete_renew(op);complete_renew(rr['operation'])
+                        earned='earned' if award_state=='reserved' else 'none'
+                        assert claim(op,rid)==f'consumed:{earned}:{amount}:1'
+                        assert sql(f"SELECT COUNT(*) FROM discount_redemptions WHERE discount_id={rid}")=='1'
+                        for owner,start in balances.items():
+                            expected=start-100*sum(1 for u,_ in targets if u==owner)+(amount if owner==wo else 0)
+                            assert balance(owner)==expected,(owner,balance(owner),expected)
+                        sql(f"UPDATE discounts SET is_active=0 WHERE id={rid}")
+                    # Two independent subscriptions of one beneficiary
+                    # quote the same candidate-inclusive customer milestone.
+                    count=int(sql(f"SELECT COUNT(*) FROM service_operations WHERE userid={uid} AND kind='RENEW' AND command_kind='checkout' AND successful_at_us IS NOT NULL"))
+                    milestone=count+1
+                    cp=dict(kind='tiers',metric='history',history=dict(kind='activity',metrics=['success_manual_renew'],measure='count'),
+                        candidate=True,cadence=dict(kind='milestones'),
+                        tiers=[dict(threshold=milestone,effects=dict(money=dict(type='amount',amount=11)))])
+                    crid,_=rule('reward','concurrent-milestone',dict(renew_cfg,benefit_pattern=cp),0)
+                    race_awards('milestone-race',crid,[(uid,order),(uid,other)],11,'reserved')
+                    # Customer quota races independently of milestone keys.
+                    qrid,_=rule('reward','concurrent-customer-quota',renew_cfg,13,limit=1)
+                    race_awards('customer-race',qrid,[(uid,order),(uid,other)],13)
+                    # Two owners now compete for the final global allowance.
+                    uid2=9471 if mode=='strict' else 9472
+                    sql(f"INSERT INTO users(userid,name,username,wallet,date,isAdmin,first_start) VALUES ({uid2},'Reward race fixture','reward_{uid2}',10000,'1700000000',0,'sent')")
+                    p,h=draft('global-owner',uid2)
+                    rr=php(mode,'checkout_wallet',hash=h,actor=uid2);assert rr['status']=='funded',rr
+                    for stage in ('applied','completed'):step(mode,rr['operation'],stage)
+                    foreign=int(sql(f"SELECT order_id FROM service_effects WHERE source_kind='service_operation' AND source_ref='{rr['operation']}'"))
+                    native(foreign)['expire']=int(time.time())+7200
+                    grid,_=rule('reward','concurrent-global-quota',renew_cfg,17,quota=1)
+                    race_awards('global-race',grid,[(uid,order),(uid2,foreign)],17)
+                    assert sql(f"SELECT expire_count FROM discounts WHERE id={grid}")=='0'
+                    # Aliases are distinct order references for one verified
+                    # physical subscription. A new reference cannot reset its quota.
+                    alias=php(mode,'alias',order=order,owner=uid)
+                    # Lock an unrelated existing setting: neither absence nor
+                    # presence of immutable origin may require its row lock.
+                    assert php(mode,'origin_lock_scope',order=order) is None
+                    origin=php(mode,'origin_lock_scope',order=alias)
+                    assert origin['order_id']==alias and origin['owner_userid']==uid,origin
+                    origin_type=f'ACHBOT_SERVICE_ORIGIN:{alias}'
+                    sql(f"INSERT INTO setting(type,value) SELECT type,value FROM setting WHERE type='{origin_type}'")
+                    duplicate=int(sql(f"SELECT MAX(id) FROM setting WHERE type='{origin_type}'"))
+                    try:
+                        php(mode,'origin_lock_scope',order=alias,expect_error='service_origin_record_invalid')
+                    finally:
+                        sql(f"DELETE FROM setting WHERE id={duplicate}")
+                    assert php(mode,'origin_lock_scope',order=alias)==origin
+                    sql(f"UPDATE orders_list SET fileid=7 WHERE id={alias}")
+                    arid,_=rule('reward','physical-alias-quota',dict(renew_cfg,subject_limit=1),19)
+                    p,h=renew('alias-original',order)
+                    ap,ah=renew('alias-quoted',alias)
+                    assert view(p)['service_reward']['reward']==19 and view(ap)['service_reward']['reward']==19
+                    rr=php(mode,'checkout_wallet',hash=h,actor=uid);assert rr['status']=='funded',rr
+                    assert claim(rr['operation'],arid)=='held:none:19:0'
+                    before=finance()
+                    php(mode,'checkout_wallet',hash=ah,actor=uid,expect_error='discount_quote_changed')
+                    assert finance()==before
+                    complete_renew(rr['operation'])
+                    assert claim(rr['operation'],arid)=='consumed:none:19:1'
+                    ap,ah=renew('alias-ordinary',alias)
+                    assert 'service_reward' not in view(ap)
+                    p,h=renew('alias-independent',other)
+                    assert view(p)['service_reward']['reward']==19
+                    rr=php(mode,'checkout_wallet',hash=ah,actor=uid);assert rr['status']=='funded',rr
+                    assert not claim(rr['operation'],arid)
+                    complete_renew(rr['operation'])
+                    assert sql(f"SELECT COUNT(*) FROM discount_redemptions WHERE discount_id={arid}")=='1'
+                    sql(f"UPDATE discounts SET is_active=0 WHERE id={arid}")
+                    # Zero-price commercial service is not a synthetic
+                    # debit. A percentage of zero yields no reward; fixed
+                    # credit is possible only when authored stacking allows it.
+                    zid,_=rule('campaign','free-service',cfg,100)
+                    pr,_=rule('reward','free-percentage',cfg,50,typ='percent')
+                    p,h=draft('free-percentage')
+                    assert sql(f"SELECT price FROM pays WHERE id={p}")=='0' and 'service_reward' not in view(p)
+                    sql(f"UPDATE discounts SET is_active=0 WHERE id={pr}")
+                    nr,_=rule('reward','free-nonstacking',dict(cfg,stack=False),23)
+                    p,h=draft('free-nonstacking')
+                    assert 'service_reward' not in view(p)
+                    sql(f"UPDATE discounts SET is_active=0 WHERE id={nr}")
+                    zr,_=rule('reward','free-fixed',cfg,23)
+                    p,h=draft('free-fixed')
+                    c=view(p)['service_reward'];assert c['base']==0 and c['reward']==23,c
+                    before=balance();rr=php(mode,'checkout_wallet',hash=h,actor=uid)
+                    assert rr['status']=='funded',rr
+                    op=rr['operation']
+                    assert balance()==before and claim(op,zr)=='held:none:23:0'
+                    assert sql(f"SELECT debit_entry_id IS NULL FROM service_operations WHERE id={op}")=='1'
+                    for stage in ('applied','completed'):step(mode,op,stage)
+                    assert claim(op,zr)=='consumed:none:23:1' and balance()==before+23
+                    assert php(mode,'service_reward_settle',id=op,actor=uid)['status']=='credited'
+                    assert balance()==before+23 and sql(f"SELECT COUNT(*) FROM discount_redemptions WHERE discount_id={zr}")=='1'
+                finally:
+                    if ids:sql("UPDATE discounts SET is_active=0 WHERE id IN ("+','.join(map(str,ids))+")")
+                    sql(f"UPDATE server_plans SET price={old_price} WHERE id=7")
+                cases.append(mode+'_service_reward_net_debit_milestone_independent_credit_recovery')
+                cases.append(mode+'_service_reward_actual_receipt_cancel_release_and_retry')
+                cases.append(mode+'_service_reward_subject_quota_hold_release_consumption')
+                cases.append(mode+'_service_reward_partial_item_exact_refund_and_credit_recovery')
+                cases.append(mode+'_service_reward_recovery_fairness_after_persistent_failure')
+                cases.append(mode+'_service_reward_concurrent_customer_milestone_original_admissions')
+                cases.append(mode+'_service_reward_concurrent_global_and_customer_allowances')
+                cases.append(mode+'_service_reward_import_origin_independent_lock_scope')
+                cases.append(mode+'_service_reward_physical_alias_allowance_and_ordinary_checkout')
+                cases.append(mode+'_service_reward_zero_commercial_fixed_percent_stack_and_replay')
+
+            def subject_history_cases(mode):
+                def subscription(suffix):
+                    buy=issue(mode,'history-'+suffix);fund(mode,buy)
+                    for stage in ('applied','completed'):step(mode,buy,stage)
+                    order=int(sql(f"SELECT order_id FROM service_effects WHERE source_kind='service_operation' AND source_ref='{buy}'"))
+                    u=native(order);u['expire']=int(time.time())+7200
+                    u['data_limit']=1000;u['used_traffic']=333;u['status']='active'
+                    sql(f"UPDATE orders_list SET autoRenew='on',auto_renew_since_us=UNIX_TIMESTAMP()*1000000-86400000000,auto_renew_start_known=1 WHERE id={order}")
+                    return order
+                def draft(order,suffix,price):
+                    h=mode+'-history-'+suffix
+                    pid=php(mode,'checkout_insert',hash=h,type='RENEW_ACCOUNT',price=100,order=order)
+                    assert pid>0 and sql(f"SELECT price FROM pays WHERE id={pid}")==str(price),(pid,last_diagnostics)
+                    return h,pid
+                def complete(h):
+                    r=php(mode,'checkout_wallet',hash=h);assert r['status']=='funded',r
+                    for stage in ('progressed','progressed','applied','completed'):step(mode,r['operation'],stage)
+                    return r['operation']
+                order=subscription('target')
+                other=subscription('other')
+                h,_=draft(order,'original',100);op=complete(h)
+                assert php(mode,'subject_original',id=op)['success']['entitlement']['ended'] is False
+                assert php(mode,'subject_history_identity',id=op)==[True,False,True,False,False,None]
+                subject=dict(kind='subject_activity',identity='reference',continuous=True,
+                    admission=dict(kind='subject_before_end',value=True),
+                    value=dict(kind='activity',metrics=['success_manual_renew'],measure='streak',operator='at_least',value=1))
+                name=mode+'-same-subscription'
+                cfg=json.dumps(dict(routes=['renew'],stack=False,scope=dict(plans=[7]),subject_conditions=subject))
+                sql(f"INSERT INTO discounts(hash_id,rule_mode,title,rule_config,type,amount,expire_date,expire_count,can_use,priority) VALUES ('{name}','campaign','{name}','{cfg}','amount',10,0,20,-1,1000)")
+                rule=int(sql(f"SELECT id FROM discounts WHERE hash_id='{name}'"))
+                before=len(requests);money=finance()
+                for oid,price in ((order,90),(other,100)):
+                    quote=php(mode,'commercial_quote',request=dict(customer_id=1001,route='renew',order_id=oid))['ordinary']
+                    assert quote['final_price_toman']==price,quote
+                assert len(requests)==before and finance()==money
+                h,pid=draft(other,'unrelated',100)
+                h,pid=draft(order,'qualified',90);op=complete(h)
+                assert sql(f"SELECT state FROM discount_redemptions WHERE service_operation_id={op} AND discount_id={rule}")=='consumed'
+                h,pid=draft(order,'stale',90);money=finance()
+                sql(f"UPDATE orders_list SET autoRenew='off',auto_renew_since_us=NULL,auto_renew_start_known=0 WHERE id={order}")
+                php(mode,'checkout_wallet',hash=h,expect_error='discount_quote_changed')
+                assert finance()==money and sql(f"SELECT checkout_operation_id IS NULL FROM pays WHERE id={pid}")=='1'
+                sql(f"UPDATE orders_list SET autoRenew='on',auto_renew_since_us=CAST(UNIX_TIMESTAMP(NOW(6))*1000000 AS UNSIGNED),auto_renew_start_known=1 WHERE id={order}")
+                h,_=draft(order,'restarted',100)
+                sql(f"UPDATE discounts SET is_active=0 WHERE id={rule}")
+                cases.append(mode+'_same_subscription_history_actual_quote_admission_continuity')
+
+                # The same numerical basis, pinned to this reference,
+                # must not count a different subscription's successes.
+                basis=dict(kind='subject_activity',identity='reference',
+                    value=dict(kind='activity',metrics=['success_manual_renew'],measure='count'))
+                pattern=dict(kind='tiers',metric='history',history=basis,tiers=[
+                    dict(threshold=1,effects=dict(money=dict(type='amount',amount=10))),
+                    dict(threshold=2,effects=dict(money=dict(type='amount',amount=20)))])
+                name=mode+'-same-subscription-tier'
+                cfg=json.dumps(dict(routes=['renew'],stack=False,scope=dict(plans=[7]),benefit_pattern=pattern))
+                sql(f"INSERT INTO discounts(hash_id,rule_mode,title,rule_config,type,amount,expire_date,expire_count,can_use,priority) VALUES ('{name}','campaign','{name}','{cfg}','amount',0,0,20,-1,1000)")
+                rule=int(sql(f"SELECT id FROM discounts WHERE hash_id='{name}'"))
+                money=finance();before=len(requests)
+                for oid,price in ((order,80),(other,100)):
+                    quote=php(mode,'commercial_quote',request=dict(customer_id=1001,route='renew',order_id=oid))['ordinary']
+                    assert quote['final_price_toman']==price,quote
+                assert len(requests)==before and finance()==money
+                h,pid=draft(order,'reference-tier',80)
+                hother,_=draft(other,'reference-tier-other',100)
+                op=complete(h)
+                original=json.loads(sql(f"SELECT quote_payload FROM service_operations WHERE id={op}"))['request']['policy']['campaign']
+                assert original['pattern']['value']==2 and original['pattern']['threshold']==2,original
+                sql(f"UPDATE discounts SET is_active=0 WHERE id={rule}")
+                cases.append(mode+'_retained_history_tiers_customer_and_subject')
+
+                # The top-up is a customer Wallet credit, not a subscription
+                # debit. Consent must predate its actual ledger posting, not
+                # the invoice: create the invoice BEFORE opting back in.
+                topup_hash=mode+'-anchor-topup'
+                topup=php(mode,'checkout_insert',hash=topup_hash,type='INCREASE_WALLET',price=100)
+                assert topup>0
+                sql(f"UPDATE orders_list SET autoRenew='on',auto_renew_since_us=TIMESTAMPDIFF(MICROSECOND,'1970-01-01',UTC_TIMESTAMP(6)),auto_renew_start_known=1 WHERE id={order}")
+                sql(f"UPDATE orders_list SET autoRenew='off',auto_renew_since_us=NULL,auto_renew_start_known=0 WHERE id={other}")
+                subject=dict(kind='subject_topup_activity',value=dict(kind='activity',metrics=['credited_topup'],
+                    measure='sum',operator='at_least',value=100,payment=dict(methods=['bank_transfer'])))
+                name=mode+'-topup-consent-anchor'
+                cfg=json.dumps(dict(routes=['renew'],stack=False,scope=dict(plans=[7]),subject_conditions=subject))
+                sql(f"INSERT INTO discounts(hash_id,rule_mode,title,rule_config,type,amount,expire_date,expire_count,can_use,priority) VALUES ('{name}','campaign','{name}','{cfg}','amount',10,0,20,-1,1000)")
+                rule=int(sql(f"SELECT id FROM discounts WHERE hash_id='{name}'"))
+                def anchor_price(oid,price):
+                    money=finance();calls=len(requests)
+                    quote=php(mode,'commercial_quote',request=dict(customer_id=1001,route='renew',order_id=oid))['ordinary']
+                    assert quote['final_price_toman']==price,(quote,oid,price)
+                    if price is None:
+                        assert quote['conditional_price_toman']==100 and quote['campaign'] is None,quote
+                    assert len(requests)==calls and finance()==money
+                assert php(mode,'checkout_manual',pay=topup,submit=True)
+                # The seeded legacy paid-looking invoice is unproven;
+                # the submitted receipt cannot establish a positive offer.
+                anchor_price(order,None)
+                h,_=draft(order,'anchor-uncredited',100)
+                credit=php(mode,'checkout_approve',hash=topup_hash)
+                assert credit['funding']=='wallet_only',credit
+                assert php(mode,'checkout_approve',hash=topup_hash)['credit']['replayed']
+                assert sql(f"SELECT COUNT(*) FROM wallet_entries WHERE source_kind='payment_credit' AND source_ref='{topup}' AND delta_toman=100")=='1'
+                anchor_price(order,90)
+                anchor_price(other,100)
+                h,_=draft(order,'anchor-qualified',90);op=complete(h)
+                assert sql(f"SELECT state FROM discount_redemptions WHERE service_operation_id={op} AND discount_id={rule}")=='consumed'
+                h,pid=draft(order,'anchor-stale',90);money=finance()
+                sql(f"UPDATE orders_list SET autoRenew='off',auto_renew_since_us=NULL,auto_renew_start_known=0 WHERE id={order}")
+                php(mode,'checkout_wallet',hash=h,expect_error='discount_quote_changed')
+                assert finance()==money and sql(f"SELECT checkout_operation_id IS NULL FROM pays WHERE id={pid}")=='1'
+                sql(f"UPDATE orders_list SET autoRenew='on',auto_renew_since_us=TIMESTAMPDIFF(MICROSECOND,'1970-01-01',UTC_TIMESTAMP(6)),auto_renew_start_known=1 WHERE id={order}")
+                anchor_price(order,None)
+                h,_=draft(order,'anchor-restarted',100)
+                # A migrated observation after the credit cannot certify
+                # uninterrupted consent before its first observed instant.
+                sql(f"UPDATE orders_list SET auto_renew_start_known=0 WHERE id={order}")
+                h,pid=draft(order,'anchor-observed-unknown',100)
+                sql(f"UPDATE discounts SET is_active=0 WHERE id={rule}")
+                cases.append(mode+'_verified_topup_original_credit_continuity_and_reconsent')
+
+                # Explicit verified reset routes are part of the same exact
+                # subscription history, not unrelated customer activity.
+                subject=dict(kind='subject_activity',identity='reference',
+                    value=dict(kind='activity',metrics=['success_manual_renew'],break_metrics=['success_auto_renew'],
+                               measure='streak',operator='at_least',value=1))
+                name=mode+'-same-reference-reset'
+                cfg=json.dumps(dict(routes=['renew'],stack=False,scope=dict(plans=[7]),subject_conditions=subject))
+                sql(f"INSERT INTO discounts(hash_id,rule_mode,title,rule_config,type,amount,expire_date,expire_count,can_use,priority) VALUES ('{name}','campaign','{name}','{cfg}','amount',10,0,20,-1,1000)")
+                rule=int(sql(f"SELECT id FROM discounts WHERE hash_id='{name}'"))
+                def auto_complete(oid):
+                    target=native(oid)
+                    target['expire']=int(time.time())+7200
+                    target['data_limit']=1000;target['used_traffic']=333;target['status']='active'
+                    sql(f"UPDATE orders_list SET autoRenew='on',auto_renew_since_us=TIMESTAMPDIFF(MICROSECOND,'1970-01-01',UTC_TIMESTAMP(6)),auto_renew_start_known=1 WHERE id={oid}")
+                    r=php(mode,'auto',order=oid);assert r['status']=='funded',r
+                    for stage in ('progressed','applied','completed'):step(mode,r['id'],stage)
+                anchor_price(order,90)
+                anchor_price(other,100)
+                auto_complete(other)
+                anchor_price(order,90)
+                auto_complete(order)
+                anchor_price(order,100)
+                h,_=draft(order,'manual-after-reset',100);complete(h)
+                anchor_price(order,90)
+                h,_=draft(order,'manual-requalified',90);op=complete(h)
+                assert sql(f"SELECT state FROM discount_redemptions WHERE service_operation_id={op} AND discount_id={rule}")=='consumed'
+                sql(f"UPDATE discounts SET is_active=0 WHERE id={rule}")
+                cases.append(mode+'_same_reference_explicit_route_reset_and_requalification')
+
+                # An optional ended-entitlement reset breaks the current
+                # streak and the retained successful stream, not purchases.
+                order=subscription('end-reset')
+                for suffix in ('end-first','end-second'):
+                    h,_=draft(order,suffix,100);complete(h)
+                subject=dict(kind='subject_activity',identity='reference',reset_on_end=True,
+                    value=dict(kind='activity',metrics=['success_manual_renew'],measure='streak',operator='at_least',value=2))
+                name=mode+'-entitlement-end-reset'
+                cfg=json.dumps(dict(routes=['renew'],stack=False,scope=dict(plans=[7]),subject_conditions=subject))
+                sql(f"INSERT INTO discounts(hash_id,rule_mode,title,rule_config,type,amount,expire_date,expire_count,can_use,priority) VALUES ('{name}','campaign','{name}','{cfg}','amount',10,0,20,-1,1000)")
+                rule=int(sql(f"SELECT id FROM discounts WHERE hash_id='{name}'"))
+                # No fan-out for read-only previews; actual admission proves
+                # the current endpoint and revalidates a previously shown offer.
+                anchor_price(order,None)
+                h,pid=draft(order,'end-active',90)
+                u=native(order);u['used_traffic']=u['data_limit']
+                money=finance()
+                php(mode,'checkout_wallet',hash=h,expect_error='discount_quote_changed')
+                assert finance()==money and sql(f"SELECT checkout_operation_id IS NULL FROM pays WHERE id={pid}")=='1'
+                h,_=draft(order,'end-quota-new',100);op=complete(h)
+                assert php(mode,'subject_original',id=op)['success']['entitlement']['ended'] is True
+                h,_=draft(order,'end-quota-one',100);complete(h)
+                h,_=draft(order,'end-quota-two',90)
+                # The same reset applies to actual expiry, independently
+                # of volume and the provider's textual status label.
+                u=native(order);u['expire']=int(time.time())-10
+                h,_=draft(order,'end-time-new',100);op=complete(h)
+                assert php(mode,'subject_original',id=op)['success']['entitlement']['ended'] is True
+                h,_=draft(order,'end-time-one',100);complete(h)
+                h,_=draft(order,'end-time-two',90);op=complete(h)
+                assert sql(f"SELECT state FROM discount_redemptions WHERE service_operation_id={op} AND discount_id={rule}")=='consumed'
+                sql(f"UPDATE discounts SET is_active=0 WHERE id={rule}")
+                cases.append(mode+'_same_reference_ended_entitlement_resets_and_requalifies')
+            def commercial_condition_cases(mode):
+                buy=issue(mode,'subject-rule-buy');fund(mode,buy)
+                for stage in ('applied','completed'):step(mode,buy,stage)
+                order=int(sql(f"SELECT order_id FROM service_effects WHERE source_kind='service_operation' AND source_ref='{buy}'"))
+                u=native(order)
+                def entitlement(used=333):
+                    u['expire']=int(time.time())+7200
+                    u['data_limit']=1000;u['used_traffic']=used;u['status']='active'
+                entitlement()
+                sql(f"UPDATE orders_list SET autoRenew='on',auto_renew_since_us=UNIX_TIMESTAMP()*1000000-172800000000,auto_renew_start_known=1 WHERE id={order}")
+                subject=dict(kind='all',conditions=[
+                    dict(kind='subject_before_end',value=True),
+                    dict(kind='subject_remaining_volume',operator='at_least',value=667),
+                    dict(kind='subject_volume_percent',operator='at_least',value=66),
+                    dict(kind='subject_auto_renew',value=True),
+                    dict(kind='subject_continuous',operator='at_least',value=86400)])
+                transaction=dict(kind='all',conditions=[
+                    dict(kind='transaction_quantity',operator='exactly',value=1),
+                    dict(kind='transaction_price',operator='at_least',value=100)])
+                name=mode+'-exact-subject-rule'
+                cfg=json.dumps(dict(routes=['renew','auto_renew'],stack=False,scope=dict(plans=[7]),subject_conditions=subject,transaction_conditions=transaction))
+                sql(f"INSERT INTO discounts(hash_id,rule_mode,title,rule_config,type,amount,expire_date,expire_count,can_use,priority) VALUES ('{name}','campaign','{name}','{cfg}','amount',10,0,20,-1,1000)")
+                rule=int(sql(f"SELECT id FROM discounts WHERE hash_id='{name}'"))
+                before=len(requests);money=finance()
+                quote=php(mode,'commercial_quote',request=dict(customer_id=1001,route='renew',order_id=order))['ordinary']
+                assert len(requests)==before and finance()==money,quote
+                assert quote['final_price_toman'] is None or quote['final_price_toman']==100,quote
+                h=mode+'-condition-renew'
+                pid=php(mode,'checkout_insert',hash=h,type='RENEW_ACCOUNT',price=100,order=order)
+                assert pid>0 and sql(f"SELECT price FROM pays WHERE id={pid}")=='90',(pid,last_diagnostics)
+                before=len(requests);money=finance()
+                php(mode,'telegram_wallet',callback='pw_'+h,missing_key=True)
+                assert len(requests)==before and finance()==money
+                entitlement(334)
+                php(mode,'checkout_wallet',hash=h,expect_error='discount_quote_changed')
+                assert finance()==money and sql(f"SELECT checkout_operation_id IS NULL FROM pays WHERE id={pid}")=='1'
+                entitlement()
+                r=php(mode,'checkout_wallet',hash=h);assert r['status']=='funded',r
+                op=r['operation']
+                assert sql(f"SELECT price_toman FROM service_operations WHERE id={op}")=='90'
+                assert sql(f"SELECT state FROM discount_redemptions WHERE service_operation_id={op} AND discount_id={rule}")=='consumed'
+                for stage in ('progressed','progressed','applied','completed'):step(mode,op,stage)
+                assert php(mode,'subject_original',id=op)['success']['entitlement']['remaining_volume']==667
+                entitlement();h=mode+'-condition-outage';faults.append('get_unavailable')
+                pid=php(mode,'checkout_insert',hash=h,type='RENEW_ACCOUNT',price=100,order=order)
+                assert pid>0 and sql(f"SELECT price FROM pays WHERE id={pid}")=='100',(pid,last_diagnostics)
+                r=php(mode,'checkout_wallet',hash=h);assert r['status']=='funded',r
+                op=r['operation']
+                for stage in ('progressed','progressed','applied','completed'):step(mode,op,stage)
+                entitlement()
+                reward_name=mode+'-auto-success-reward'
+                reward_cfg=json.dumps(dict(routes=['auto_renew'],stack=True,scope=dict(plans=[7]),subject_conditions=subject))
+                sql(f"INSERT INTO discounts(hash_id,rule_mode,title,rule_config,type,amount,expire_date,expire_count,can_use,priority) VALUES ('{reward_name}','reward','{reward_name}','{reward_cfg}','percent',10,0,2,-1,1000)")
+                reward_rule=int(sql(f"SELECT id FROM discounts WHERE hash_id='{reward_name}'"))
+                r=php(mode,'auto',order=order);assert r['status']=='funded',r
+                op=r['id']
+                assert sql(f"SELECT price_toman FROM service_operations WHERE id={op}")=='90',r
+                assert sql(f"SELECT CONCAT(state,':',service_reward_toman) FROM discount_redemptions WHERE service_operation_id={op} AND discount_id={reward_rule}")=='held:9'
+                step(mode,op,'progressed');step(mode,op,'applied');step(mode,op,'completed')
+                assert sql(f"SELECT CONCAT(state,':',service_reward_toman,':',wallet_entry_id IS NOT NULL) FROM discount_redemptions WHERE service_operation_id={op} AND discount_id={reward_rule}")=='consumed:9:1'
+                report=php(mode,'promotion_report',rule=reward_rule)
+                assert report['bonus']==9 and report['net']==90 and report['unknown']==0,report
+                sql(f"UPDATE discounts SET is_active=0 WHERE id={reward_rule}")
+                assert php(mode,'success_payment_original',id=op)==dict(method='wallet',network=None,network_known=True,origin='automatic')
+                cases.append(mode+'_service_reward_automatic_renewal_verified_net_debit')
+                count=int(sql("SELECT COUNT(*) FROM service_operations WHERE userid=1001 AND command_kind='automatic_renewal' AND stage='completed' AND price_toman>0 AND resolution_kind IS NULL"))
+                condition=dict(kind='activity',metrics=['success_auto_renew'],measure='count',operator='exactly',value=count,
+                               payment=dict(methods=['wallet'],origins=['automatic']))
+                wrong=dict(condition,payment=dict(methods=['wallet'],origins=['direct']),value=0)
+                assert php(mode,'success_audience_fact',definitions=[condition,wrong],now=int(time.time()))==[True,True]
+                sql(f"UPDATE discounts SET is_active=0 WHERE id={rule}")
+                # Explicit code is evaluated with the same exact facts.
+                entitlement();h=mode+'-condition-coupon'
+                pid=php(mode,'checkout_insert',hash=h,type='RENEW_ACCOUNT',price=100,order=order);assert pid>0
+                code=mode+'-subject-coupon';cfg=json.dumps(dict(routes=['renew'],stack=False,subject_conditions=subject,transaction_conditions=transaction))
+                sql(f"INSERT INTO discounts(rule_config,hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('{cfg}','{code}','percent',10,0,1,1)")
+                r=php(mode,'checkout_discount',pay=pid,code=code);assert r['success'] and r['price']==90,r
+                h=sql(f"SELECT hash_id FROM pays WHERE id={pid}")
+                entitlement(334);money=finance()
+                php(mode,'checkout_wallet',hash=h,expect_error='discount_quote_changed')
+                assert finance()==money
+                entitlement()
+                r=php(mode,'checkout_wallet',hash=h);assert r['status']=='funded',r
+                for stage in ('progressed','progressed','applied','completed'):step(mode,r['operation'],stage)
+                cases.append(mode+'_exact_subject_conditions_manual_coupon_automatic_revalidation_and_unknown')
+            def verified_subject_cycle_cases(mode):
+                h=mode+'-subject-cycle-buy'
+                pid=php(mode,'checkout_insert',hash=h,type='BUY_SUB',price=100);assert pid>0
+                r=php(mode,'checkout_wallet',hash=h);assert r['status']=='funded',r
+                buy=r['operation']
+                for stage in ('applied','completed'):step(mode,buy,stage)
+                order=int(sql(f"SELECT order_id FROM service_effects WHERE source_kind='service_operation' AND source_ref='{buy}'"))
+                u=native(order)
+                # The unmodified original purchase proves a real cycle, not
+                # the local order's current plan or assumed age.
+                def renew(label,expected_total):
+                    h=mode+'-cycle-'+label
+                    pid=php(mode,'checkout_insert',hash=h,type='RENEW_ACCOUNT',price=100,order=order);assert pid>0
+                    r=php(mode,'checkout_wallet',hash=h);assert r['status']=='funded',r
+                    op=r['operation']
+                    subject=php(mode,'subject_original',id=op)['subject']
+                    ratio=subject['entitlement']['time_ratio']
+                    if expected_total is None:assert ratio is None,subject
+                    else:assert ratio is not None and ratio[1]==expected_total and 0<=ratio[0]<=ratio[1],subject
+                    for stage in ('progressed','progressed','applied','completed'):step(mode,op,stage)
+                    return subject
+                duration=int(sql("SELECT duration_seconds FROM server_plans WHERE id=7"))
+                renew('initial',duration)
+                # Extend the real current cycle rather than use the purchased
+                # extension's duration as the denominator.
+                sql("INSERT INTO increase_day(volume,price) VALUES (1,100) ON DUPLICATE KEY UPDATE price=VALUES(price)")
+                offer=int(sql("SELECT MAX(id) FROM increase_day WHERE volume=1 AND server_id IS NULL"))
+                h=mode+'-cycle-add-time'
+                pid=php(mode,'checkout_insert',hash=h,type=f'INCREASE_DAY_{order}_{offer}',price=100,order=order,days=1,addon_kind='day',offer=offer);assert pid>0
+                r=php(mode,'checkout_wallet',hash=h);assert r['status']=='funded',r
+                op=r['operation']
+                for stage in ('progressed','applied','completed'):step(mode,op,stage)
+                renew('extended',duration+86400)
+                # An unjournaled external entitlement change does not supply
+                # a denominator; a completed replacement then establishes one.
+                expiry=u['expire'];u['expire']=(int(datetime.fromisoformat(expiry.replace('Z','+00:00')).timestamp()) if isinstance(expiry,str) else int(expiry))-60
+                renew('changed',None)
+                renew('replacement',duration)
+                cases.append(mode+'_verified_current_cycle_purchase_renewal_extension_and_external_unknown')
             def report_revision_cases(mode):
                 nonlocal fixture_report_channel
                 def stage_id(op,stage,role='service_admin'):
@@ -1912,6 +3171,10 @@ def main():
                 review(confirm)
                 review(confirm)
                 assert sql(f"SELECT CONCAT(stage,':',resolution_kind,':',cancelled_count) FROM service_operations WHERE id={op}")=='completed:refunded:2'
+                assert sql(f"SELECT IFNULL(successful_at_us,'NULL') FROM service_operations WHERE id={op}")=='NULL'
+                rejected=subprocess.run(client,input=f"UPDATE service_operations SET successful_at_us=1 WHERE id={op}",text=True,encoding="utf-8",env=env,capture_output=True,timeout=15)
+                assert rejected.returncode!=0 and 'ck_service_success_at' in rejected.stderr,rejected
+                assert sql(f"SELECT IFNULL(successful_at_us,'NULL') FROM service_operations WHERE id={op}")=='NULL'
                 assert int(sql('SELECT ucount FROM server_info WHERE id=2'))==cap+2
                 assert int(sql('SELECT wallet FROM users WHERE userid=1001'))==bal+66
                 assert posts()==n
@@ -1996,7 +3259,7 @@ def main():
 
                 # A scheduled renewal has no pays row, yet appears in the
                 # same admin inbox and can be explicitly finalized.
-                sql(f"UPDATE orders_list SET notif=1,autoRenew='on' WHERE id={oid}")
+                sql(f"UPDATE orders_list SET notif=1,autoRenew='on',auto_renew_since_us=1700000000000000,auto_renew_start_known=1 WHERE id={oid}")
                 native(oid)['used_traffic']=native(oid)['data_limit']
                 r=php(mode,'auto',order=oid);assert r['status']=='funded',r
                 aid=r['id'];faults.append('reset_unavailable')
@@ -2009,7 +3272,7 @@ def main():
                 confirm=confirmation(card,'attentionServiceCloseC_')
                 assert confirm==f'attentionServiceCloseC_{aid}'
                 r=resolve_op(aid);assert r['status']=='refunded',r
-                assert sql(f'SELECT autoRenew FROM orders_list WHERE id={oid}')=='off'
+                assert sql(f'SELECT autoRenew,auto_renew_since_us,auto_renew_start_known FROM orders_list WHERE id={oid}')=='off\tNULL\t0'
                 assert php(mode,'auto',order=oid)['status']=='ineligible'
                 sql(f"UPDATE orders_list SET autoRenew='on' WHERE id={oid}")
                 r=php(mode,'auto',order=oid);assert r['status']=='funded',r
@@ -2244,6 +3507,19 @@ def main():
                 assert (native(order)['data_limit'],native(order)['expire'])==entitlement and finance()==f
                 cases.append(mode+'_paid_selector_locked_eligibility_both_roles_and_independent_admin_authority')
 
+            if 'subject-evidence' in active:
+                sql("UPDATE users SET wallet=50000 WHERE userid=1001; UPDATE server_info SET ucount=100 WHERE id=2")
+                sql("UPDATE setting SET value=JSON_SET(value,'$.walletState','on','$.cartToCartState','on','$.zarinpal','on') WHERE type='BOT_STATES'; UPDATE setting SET value=JSON_SET(value,'$.zarinpal','fixture-merchant') WHERE type='PAYMENT_KEYS'")
+                for mode in modes:
+                    original_subject_cases(mode)
+                    original_subject_receipt_cases(mode)
+                    payment_lifecycle_cases(mode)
+                    service_payment_choice_cases(mode)
+                    subject_history_cases(mode)
+                    commercial_condition_cases(mode)
+                    verified_subject_cycle_cases(mode)
+                    current_benefit_pattern_cases(mode)
+                    service_reward_cases(mode)
             if 'core' in active:
                 # Old prepaid claims are historical only. Neither the current
                 # wallet callback nor a worker may adopt/replay them. Keep the
@@ -2316,6 +3592,41 @@ def main():
                 b=threshold({'autoRenewHours':'0','autoRenewGiB':'0'},now+7200,214748365)['lifecycle']
                 assert {k:v for k,v in a.items() if k!='renew'}=={k:v for k,v in b.items() if k!='renew'}
                 cases.append(mode+'_auto_threshold_exact_bounds_zero_unlimited_and_warning_independence')
+                # The original normalized provider observation, not a local
+                # plan, proves current finite/unlimited entitlement. Commercial
+                # facts must not turn missing or inconsistent evidence into a
+                # positive before-end fact or a zero percentage.
+                def subject(*,status='active',expiry=now+60,quota=3,used=2,username='subject',percentages=(0,33,34,100)):
+                    return php(mode,'subject_facts',now=now,remote={'username':username,'status':status,
+                        'expire':expiry,'data_limit':quota,'used_traffic':used},percentages=list(percentages))
+                f=subject()
+                assert f['facts']=={'ended':False,'time_unlimited':False,'volume_unlimited':False,
+                    'remaining_time':60,'remaining_volume':1,'time_ratio':None,'volume_ratio':[1,3]},f
+                assert f['volume_comparisons']==[1,1,-1,-1] and not f['lifecycle']['renew'],f
+                f=subject(quota=100,used=67,percentages=(32,33,34))
+                assert f['volume_comparisons']==[1,0,-1],f
+                f=subject(quota=9223372036854775807,used=0,percentages=(99,100))
+                assert f['volume_comparisons']==[1,0],f
+                f=subject(expiry=now,quota=100,used=0)
+                assert f['facts']['ended'] is True and f['facts']['remaining_time']==0 and f['lifecycle']['ended'],f
+                f=subject(expiry=now-1)
+                assert f['facts']['ended'] is True and f['facts']['remaining_time']==0,f
+                f=subject(expiry=None,quota=3,used=4,percentages=(0,1))
+                assert f['facts']['ended'] is True and f['facts']['remaining_volume']==0 and f['volume_comparisons']==[0,-1],f
+                for unlimited in (None,0):
+                    f=subject(expiry=unlimited,quota=unlimited)
+                    assert f['facts']=={'ended':False,'time_unlimited':True,'volume_unlimited':True,
+                        'remaining_time':None,'remaining_volume':None,'time_ratio':None,'volume_ratio':None},f
+                    assert all(v is None for v in f['volume_comparisons']) and not f['lifecycle']['renew'],f
+                for bad in (dict(status='disabled'),dict(status='on_hold'),dict(username='other'),
+                    dict(quota=-1),dict(used=-1),dict(expiry='invalid')):
+                    f=subject(**bad)
+                    assert all(v is None for v in f['facts'].values()) and all(v is None for v in f['volume_comparisons']),f
+                    assert not f['lifecycle']['renew'],f
+                for inconsistent in ('expired','limited'):
+                    f=subject(status=inconsistent)
+                    assert f['facts']['ended'] is None and not f['lifecycle']['ended'],f
+                cases.append(mode+'_subject_entitlement_native_units_unknown_unlimited_and_exact_percent')
                 # Isolate each test mode's scheduler from previously deferred
                 # conflict fixtures; no terminal evidence is changed.
                 sql("UPDATE service_operations SET next_attempt_at=DATE_ADD(NOW(6),INTERVAL 1 DAY) WHERE stage IN ('funded','prepared','dispatching','applied')")
@@ -2368,8 +3679,15 @@ def main():
                 assert finance()==before
                 cases.append(mode+'_bulk_lost_response_exact_ordinal')
                 # The last ordinal and completed state commit together.
+                clock="SELECT TIMESTAMPDIFF(MICROSECOND,'1970-01-01 00:00:00',UTC_TIMESTAMP(6))"
+                assert sql(f"SELECT IFNULL(successful_at_us,'NULL') FROM service_operations WHERE id={id}")=='NULL'
+                lower=int(sql(clock))
                 php(mode,'step',id=id,lost_ack=True)
+                upper=int(sql(clock))
+                completed_at=int(sql(f"SELECT successful_at_us FROM service_operations WHERE id={id}"))
+                assert lower<=completed_at<=upper
                 step(mode,id,'completed')
+                assert int(sql(f"SELECT successful_at_us FROM service_operations WHERE id={id}"))==completed_at
                 assert posts()==n+3 and finance()==before
                 assert sql(f"SELECT COUNT(*),SUM(o.amount),SUM(o.provider_effect_id=e.id) FROM service_effects e JOIN orders_list o ON o.id=e.order_id WHERE e.source_kind='service_operation' AND e.source_ref='{id}'")=='3\t100\t3'
                 assert sql(f"SELECT COUNT(*) FROM payment_delivery_intents WHERE service_operation_id={id} AND state='pending'")=='3'
@@ -2558,8 +3876,15 @@ DELIMITER ;
                     assert mutation(renewal).startswith('verified\t') and mutation(renewal).endswith('\t0')
                 finally:sql('DROP TRIGGER fixture_edit_delivery_fail')
                 reqs=len(requests)
-                retry(renewal);php(mode,'step',id=renewal,lost_ack=True)
+                assert sql(f"SELECT IFNULL(successful_at_us,'NULL') FROM service_operations WHERE id={renewal}")=='NULL'
+                retry(renewal);lower=int(sql(clock))
+                php(mode,'step',id=renewal,lost_ack=True)
+                upper=int(sql(clock))
+                renewal_success=int(sql(f"SELECT successful_at_us FROM service_operations WHERE id={renewal}"))
+                assert lower<=renewal_success<=upper
                 step(mode,renewal,'completed')
+                assert int(sql(f"SELECT successful_at_us FROM service_operations WHERE id={renewal}"))==renewal_success
+                cases.append(mode+'_full_success_clock_atomic_replay')
                 assert len(requests)==reqs and finance()==before
                 assert mutation(renewal).startswith('completed\t')
                 assert sql(f"SELECT CONCAT(provider_state,':',COALESCE(provider_mutation_key,'')) FROM service_effects WHERE id={effect}")=='linked:'
@@ -2632,7 +3957,7 @@ DELIMITER ;
                 alias=php(mode,'alias',order=ao)
                 # Real admission and first dispatch must agree on the original
                 # configured threshold, including before any warning is sent.
-                sql(f"UPDATE orders_list SET fileid=7,notif=0,autoRenew='on' WHERE id IN ({ao},{alias})")
+                sql(f"UPDATE orders_list SET fileid=7,notif=0,autoRenew='on',auto_renew_since_us=1700000000000000,auto_renew_start_known=1 WHERE id IN ({ao},{alias})")
                 native(ao)['used_traffic']=native(ao)['data_limit']-1073741824
                 assert native(ao)['used_traffic']>=0
                 native(ao)['expire']=int(time.time())+7*86400
@@ -2684,6 +4009,7 @@ DELIMITER ;
                 retry(winner);php(mode,'step',id=winner,lost_ack=True)
                 step(mode,winner,'completed')
                 assert finance()==before and len(writes())==n+2 and len(requests)==reqs
+                assert sql(f'SELECT DISTINCT autoRenew,auto_renew_since_us,auto_renew_start_known FROM orders_list WHERE id IN ({ao},{alias})')=='on\t1700000000000000\t1'
                 cases.append(mode+'_auto_report_rollback_local_only_recovery')
                 assert sql("SELECT COUNT(*) FROM pays")==pays and sql("SELECT COUNT(*) FROM payment_attempts")==attempts
                 assert sql(f"SELECT COUNT(*) FROM wallet_entries WHERE source_kind='service_debit' AND source_ref='{winner}'")== '1'
@@ -2756,7 +4082,7 @@ DELIMITER ;
                 # and no synthetic paid invoice or remote write.
                 buy=issue(mode,'auto-low');fund(mode,buy);step(mode,buy,'applied');step(mode,buy,'completed')
                 lo=int(sql(f"SELECT order_id FROM service_effects WHERE source_kind='service_operation' AND source_ref='{buy}'"))
-                sql(f"UPDATE orders_list SET notif=1,autoRenew='on' WHERE id={lo}")
+                sql(f"UPDATE orders_list SET notif=1,autoRenew='on',auto_renew_since_us=1700000000000000,auto_renew_start_known=1 WHERE id={lo}")
                 native(lo)['used_traffic']=native(lo)['data_limit']
                 saved=sql("SELECT wallet FROM users WHERE userid=1001")
                 sql("UPDATE users SET wallet=0 WHERE userid=1001")
@@ -2766,13 +4092,13 @@ DELIMITER ;
                 sql("CREATE TRIGGER fixture_low_report_fail BEFORE INSERT ON payment_followup_intents FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture rollback'")
                 try:
                     assert php(mode,'auto',order=lo)['status']=='deferred'
-                    assert sql(f"SELECT autoRenew FROM orders_list WHERE id={lo}")=='on'
+                    assert sql(f"SELECT autoRenew,auto_renew_since_us,auto_renew_start_known FROM orders_list WHERE id={lo}")=='on\t1700000000000000\t1'
                     assert sql(f"SELECT COUNT(*) FROM service_operations WHERE command_kind='automatic_renewal_refusal' AND subject_order_id={lo}")=='0'
                     assert finance()==before and len(writes())==n
                 finally:sql('DROP TRIGGER fixture_low_report_fail')
                 php(mode,'auto',order=lo,lost_ack=True)
                 cases.append(mode+'_auto_low_wallet_report_rollback_and_lost_commit_ack')
-                assert sql(f"SELECT autoRenew FROM orders_list WHERE id={lo}")=='off'
+                assert sql(f"SELECT autoRenew,auto_renew_since_us,auto_renew_start_known FROM orders_list WHERE id={lo}")=='off\tNULL\t0'
                 assert finance()==before and len(writes())==n
                 sql(f"UPDATE users SET wallet={saved} WHERE userid=1001")
                 refusal=int(sql(f"SELECT id FROM service_operations WHERE command_kind='automatic_renewal_refusal' AND subject_order_id={lo}"))
@@ -2860,10 +4186,27 @@ DELIMITER ;
                     before_ids={i:sql(f"SELECT sealed_payload,payload_sha256,state,COALESCE(body_source_intent_id,0) FROM payment_followup_intents WHERE id={i}") for i in [first,*old_ids[:4]]}
                     before_source=sql('CHECKSUM TABLE service_operations,wallet_entries,payment_followup_attempts')
                     wire=sql('SELECT COUNT(*) FROM fixture_followup');native_before=len(requests)
+                    # The default both-mode run deliberately retains the
+                    # previous mode's original history. Reconcile that history
+                    # by identity, not by assuming an empty retention population.
+                    # Role revocation preserves earlier staff packets but makes
+                    # their current retention proof unavailable.
+                    expected_prior_blocked=sum(v['blocked'] for v in historical_auto_retained.values())
+                    for retained_id,expected in historical_auto_retained.items():
+                        assert followup_packet(retained_id)==expected['packet'],(mode,retained_id)
+                        fact=php(mode,'historical_followup_fact',id=retained_id,preview=True)
+                        assert fact==dict(eligible=False,payload_bytes=0,
+                            reason='followup_evidence_unconfirmed' if expected['blocked'] else None),(mode,retained_id,fact)
+                    cutoff=int(time.time())-90*86400
+                    candidates={int(x) for x in sql(f"SELECT id FROM payment_followup_intents WHERE updated_at<=FROM_UNIXTIME({cutoff}) AND state IN ('acknowledged','superseded') AND sealed_payload NOT LIKE 'achfr1:%' AND sealed_payload NOT LIKE 'achfs1:%' AND sealed_payload NOT LIKE 'achfo1:%'").splitlines()}
+                    assert candidates==set(historical_auto_retained)|{first,old_ids[0],old_ids[2],old_ids[3],tail},(mode,candidates,historical_auto_retained.keys())
+                    expected_blocked=2+expected_prior_blocked
+                    expected_excluded=4+len(historical_auto_retained)
                     p=php(mode,'delivery_retention',preview=True)
-                    assert int(p['preview_eligible'])==1 and int(p['preview_blocked'])==2 and int(p['preview_excluded'])==4,p
+                    assert int(p['preview_eligible'])==1 and int(p['preview_blocked'])==expected_blocked and int(p['preview_excluded'])==expected_excluded,p
                     done=php(mode,'delivery_retention')['done']
-                    assert int(done['processed_count'])==1 and int(done['blocked_targets'])==2 and int(done['excluded_count'])==4,done
+                    assert int(done['processed_count'])==1 and int(done['blocked_targets'])==expected_blocked and int(done['excluded_count'])==expected_excluded,done
+                    assert all(followup_packet(i)==v['packet'] for i,v in historical_auto_retained.items())
                     assert before_ids=={i:sql(f"SELECT sealed_payload,payload_sha256,state,COALESCE(body_source_intent_id,0) FROM payment_followup_intents WHERE id={i}") for i in before_ids}
                     assert int(sql(f"SELECT body_source_intent_id FROM payment_followup_intents WHERE id={tail}"))==old_ids[0]
                     kept_size=int(sql(f"SELECT OCTET_LENGTH(sealed_payload) FROM payment_followup_intents WHERE id={tail}"))
@@ -2882,6 +4225,11 @@ DELIMITER ;
                 audit_followups(mode,winner,{first:'canonical'},'valid_elapsed_auto_report_retry')
                 # Subsequent business scenarios use the original audience.
                 sql("UPDATE users SET isAdmin=0 WHERE userid IN ("+','.join(map(str,staff))+")")
+                for retained_id,blocked in [(first,False),(old_ids[0],True),(old_ids[2],True),(old_ids[3],True)]:
+                    fact=php(mode,'historical_followup_fact',id=retained_id,preview=True)
+                    assert fact==dict(eligible=False,payload_bytes=0,
+                        reason='followup_evidence_unconfirmed' if blocked else None),(mode,retained_id,fact)
+                    historical_auto_retained[retained_id]=dict(packet=followup_packet(retained_id),blocked=blocked)
                 cases.append(mode+'_historical_automatic_report_duplicate_original_restore_and_blocked_source')
                 cases.append(mode+'_terminal_automatic_renewal_and_low_wallet_report_retention')
                 cases.append(mode+'_auto_low_wallet_durable_notice_and_deliberate_reenable')
@@ -2955,6 +4303,54 @@ DELIMITER ;
                 assert finance()==before and len(writes())==n
                 cases.append(mode+'_followup_post_send_sql_rollback_never_auto_replays')
                 cases.append(mode+'_automatic_renewal_full_discount_signed_debt_no_wallet_write')
+                # The actual completed automatic-renewal events qualify
+                # an ordinary shared group and campaign. No fake payments,
+                # no delivery ACK prerequisite and no history-side writes.
+                buy=issue(mode,'verified-history-benefit');fund(mode,buy)
+                step(mode,buy,'applied');step(mode,buy,'completed')
+                history_order=int(sql(f"SELECT order_id FROM service_effects WHERE source_kind='service_operation' AND source_ref='{buy}'"))
+                sql(f"UPDATE orders_list SET autoRenew='on' WHERE id={history_order}")
+                native(history_order)['used_traffic']=native(history_order)['data_limit']
+                count=int(sql("SELECT COUNT(*) FROM service_operations WHERE userid=1001 AND command_kind='automatic_renewal' AND stage='completed' AND resolution_kind IS NULL AND successful_at_us IS NOT NULL"))
+                assert count>0
+                definition=dict(kind='activity',metrics=['success_auto_renew'],measure='count',operator='at_least',value=count)
+                later=dict(definition,value=count+1)
+                def history_facts():
+                    before=sql('CHECKSUM TABLE users,pays,wallet_entries,service_operations,discounts,discount_redemptions')
+                    reqs=len(requests)
+                    out=php(mode,'success_audience_fact',definitions=[definition,later],now=int(time.time()))
+                    assert sql('CHECKSUM TABLE users,pays,wallet_entries,service_operations,discounts,discount_redemptions')==before and len(requests)==reqs
+                    return out
+                facts=history_facts()
+                assert facts[0] is True and facts[1] is not True,facts
+                baseline=observed_auto(mode,history_order)['final_price_toman']
+                assert baseline>=10
+                name=mode+'_verified_history_benefit'
+                sql(f"INSERT INTO customer_segments(title,definition,revision) VALUES ('{name}','{json.dumps(definition)}',REPEAT('a',32))")
+                group=int(sql(f"SELECT id FROM customer_segments WHERE title='{name}'"))
+                cfg=json.dumps(dict(routes=['auto_renew'],stack=False,segments=[group],scope=dict(plans=[7])))
+                sql(f"INSERT INTO discounts(hash_id,rule_mode,title,rule_config,type,amount,expire_date,expire_count,can_use,priority) VALUES ('{name}','campaign','{name}','{cfg}','amount',10,0,2,1,1000)")
+                rule=int(sql(f"SELECT id FROM discounts WHERE hash_id='{name}'"))
+                projected=observed_auto(mode,history_order)
+                assert projected['campaign']['rule_id']==rule and projected['final_price_toman']==baseline-10,projected
+                # The actual admission revalidates the same evidence, not
+                # the hypothetical quote or a counted pending reservation.
+                r=php(mode,'auto',order=history_order);assert r['status']=='funded',r
+                history_op=r['id']
+                observed=php(mode,'subject_original',id=history_op)
+                assert observed['subject']['entitlement']['ended'] is True and observed['success'] is None,observed
+                assert observed['subject']['consent']['autoRenew']=='on',observed
+                assert int(sql(f"SELECT price_toman FROM service_operations WHERE id={history_op}"))==baseline-10
+                assert sql(f"SELECT state FROM discount_redemptions WHERE service_operation_id={history_op} AND discount_id={rule}")=='consumed'
+                facts=history_facts();assert facts[0] is True and facts[1] is not True,facts
+                step(mode,history_op,'progressed');step(mode,history_op,'applied');step(mode,history_op,'completed')
+                assert sql(f"SELECT COUNT(*) FROM payment_delivery_intents WHERE service_operation_id={history_op} AND state='pending'")=='1'
+                assert history_facts()==[True,True]
+                assert php(mode,'subject_original',id=history_op)['success']==observed['subject']
+                assert sql(f"SELECT COUNT(*) FROM wallet_entries WHERE source_kind='service_debit' AND source_ref='{history_op}' AND delta_toman=-{baseline-10}")=='1'
+                step(mode,history_op,'completed');assert history_facts()==[True,True]
+                sql(f"UPDATE discounts SET is_active=0 WHERE id={rule}")
+                cases.append(mode+'_full_success_activity_actual_auto_campaign_quote_admission_and_completion')
                 # A funded edit owns the original subject even BEFORE a
                 # Native mutation journal exists. Shared plan/transfer and
                 # deletion must consult that same durable ownership.
@@ -3650,6 +5046,11 @@ DELIMITER ;
                 assert php(mode,'sales_snapshot')==external_sales
                 cases.append(mode+'_actual_external_sale_not_double_counted_as_wallet_or_delivery')
                 cases.append(mode+'_receipt_projection_original_funding_service_and_delivery')
+                def life(basis,status,value,**extra):
+                    return dict(kind='service_lifecycle',basis=basis,status=status,operator='at_least',value=value,**extra)
+                n=int(sql("SELECT COUNT(*) FROM service_operations WHERE userid=1001 AND command_kind='checkout' AND kind='BUY' AND resolution_kind='refunded'"))
+                new_refund=life('event','refunded',n+1,routes=['buy'],period={'kind':'rolling','seconds':86400})
+                assert php(mode,'success_audience_fact',definitions=[new_refund],now=int(time.time()))[0] is not True
                 rh,rpid=insert_checkout('receipt-resolution','BUY_SUB')
                 assert php(mode,'checkout_manual',pay=rpid,submit=True)
                 rr=php(mode,'checkout_approve',hash=rh)
@@ -3661,6 +5062,8 @@ DELIMITER ;
                 assert php(mode,'checkout_approve',hash=rh)['credit']['replayed']
                 assert php(mode,'receipt_outcome',pay=rpid)=='resolved_refunded'
                 assert php(mode,'sales_snapshot')==external_sales
+                observed=php(mode,'success_audience_fact',definitions=[new_refund],now=int(time.time()))
+                assert observed==[True],(new_refund,observed)
                 cases.append(mode+'_actual_full_refund_not_service_sale')
                 cases.append(mode+'_receipt_projection_resolved_original_never_reopened')
                 h,pid=insert_checkout('bulk','BUY_SUB',quantity=2)
@@ -3673,6 +5076,11 @@ DELIMITER ;
                 # The same real current checkout can keep one of three
                 # originally allocated accounts and refund the exact rest.
                 sales_before=php(mode,'sales_snapshot')
+                partial_before=int(sql("SELECT COUNT(*) FROM service_operations WHERE userid=1001 AND command_kind='checkout' AND kind='BUY' AND stage='completed' AND resolution_kind='refunded'"))
+                new_partial=life('current','partial_retained',partial_before+1,routes=['buy'])
+                full_before=int(sql("SELECT COUNT(*) FROM service_operations WHERE userid=1001 AND command_kind='checkout' AND kind='BUY' AND stage='completed' AND resolution_kind IS NULL"))
+                extra_full=life('current','completed',full_before+1,routes=['buy'])
+                assert not any(f is True for f in php(mode,'success_audience_fact',definitions=[new_partial,extra_full],now=int(time.time())))
                 ph,ppid=insert_checkout('sales-partial','BUY_SUB',quantity=3)
                 pr=php(mode,'checkout_wallet',hash=ph);assert pr['status']=='funded',pr
                 pop=pr['operation'];step(mode,pop,'applied');step(mode,pop,'progressed')
@@ -3690,6 +5098,9 @@ DELIMITER ;
                 step(mode,pop,'completed')
                 assert php(mode,'sales_snapshot')==partial_sales
                 cases.append(mode+'_actual_partial_checkout_sale_uses_exact_original_refund')
+                observed=php(mode,'success_audience_fact',definitions=[new_partial,extra_full],now=int(time.time()))
+                assert observed[0] is True and observed[1] is not True,(new_partial,extra_full,observed)
+                cases.append(mode+'_actual_checkout_lifecycle_refund_and_retained_partial')
 
                 h,pid=insert_checkout('renew','RENEW_ACCOUNT',order=order)
                 r=php(mode,'checkout_wallet',hash=h)
@@ -3708,6 +5119,7 @@ DELIMITER ;
                 h=sql(f"SELECT hash_id FROM pays WHERE id={pid}")
                 assert php(mode,'checkout_manual',pay=pid,submit=True)
                 prior=int(sql(f"SELECT checkout_operation_id FROM pays WHERE id={pid}"))
+                assert php(mode,'subject_original',id=prior)['subject'] is not None
                 assert sql(f"SELECT state FROM discount_redemptions WHERE service_operation_id={prior}")=='held'
                 sql(f"INSERT INTO pays(hash_id,user_id,type,price,request_date,state,server_id,plan_id,order_id) VALUES ('{mode}-historical-bound',1001,'RENEW_ACCOUNT',100,UNIX_TIMESTAMP(),'processing',2,7,{order})")
                 before=finance()
@@ -4073,6 +5485,11 @@ DELIMITER ;
                             q=json.loads(sql(f"SELECT quote_payload FROM service_operations WHERE id={op}"))['request']
                             expected={'standard':(6,33),'custom':(6,7),'agent-single':(6,33),'agent-bulk':(6,33),'renew':(6,33),'day':(4,10),'volume':(9,3)}[route]
                             assert (q['price'],q['volume'],q['days'])==(final_price,*expected),(mode,name,route,q)
+                            if route=='renew':
+                                proof=php(mode,'subject_original',id=op)['subject']
+                                assert proof is not None, (mode,name,method,route,op)
+                                assert proof['entitlement']['remaining_volume']==oldquota-456,proof
+
                             assert not sql(f"SELECT id FROM payment_delivery_intents WHERE service_operation_id={op}")
                             pending=display(pid)
                             assert catalog_message('payment.payment_lifecycle.progress_pending') in pending[0],(mode,name,route,pending)
@@ -4265,6 +5682,14 @@ DELIMITER ;
                 assert [sql(q) for q in (quote_query,pay_query,proof_query,delivery_query)]==originals
                 from legacy_281_schema_plan import statements as retire_legacy
                 for statement in retire_legacy():sql(statement)
+                # The current finalizer requires the actual adjacent
+                # release-owned success/consent/stage schema. Rehearse it
+                # before switching the historical source fixture to ROOT.
+                service_columns=owned.surviving_table_columns(work,env,DB,'service_operations',set())
+                prior_service=owned.table_value_projection(work,env,DB,'service_operations',service_columns)
+                owned.apply_current_adjacent_migration(work,env,DB)
+                assert owned.table_value_projection(work,env,DB,'service_operations',service_columns)==prior_service
+                assert sql(f"SELECT IFNULL(successful_at_us,'NULL') FROM service_operations WHERE id={paid_op}")=='NULL'
                 execution_root=ROOT
                 assert php(mode,'historical_checkout',pay=unissued) is True
                 assert php(mode,'original_receipt_quote',pay=awaiting,mode='standard')==old_quote
@@ -4280,6 +5705,8 @@ DELIMITER ;
                 r=php(mode,'checkout_approve',hash=await_hash)
                 assert r['funding']=='funded' and r['operation']==await_op,r
                 finish(await_op)
+                assert int(sql(f"SELECT successful_at_us FROM service_operations WHERE id={await_op}"))>0
+                assert sql(f"SELECT IFNULL(successful_at_us,'NULL') FROM service_operations WHERE id={paid_op}")=='NULL'
                 assert php(mode,'checkout_approve',hash=await_hash)['credit']['replayed']
                 assert sql(f"SELECT state FROM discount_redemptions WHERE service_operation_id={await_op}")=='consumed'
                 assert sql(f"SELECT COUNT(*) FROM wallet_entries WHERE source_kind='service_debit' AND source_ref='{await_op}'")=='1'

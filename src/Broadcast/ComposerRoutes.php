@@ -2,6 +2,7 @@
 declare(strict_types=1);
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
 require_once __DIR__.'/WorkingDraft.php';
+require_once __DIR__.'/CampaignStageRoutes.php';
 require_once __DIR__.'/ManagementRoutes.php';
 require_once __DIR__.'/../Finance/CustomerGroupEditor.php';
 require_once __DIR__.'/../Finance/Routes/CustomerGroups.php';
@@ -15,16 +16,18 @@ function achbotBroadcastWorkingSession(array $draft,?array $saved=null,?array $o
 function achbotBroadcastWorkingRow(array $e,string $label,string $action): array {
     return achbotBroadcastCleanupButton(achbotPromotionEditorLabel($label,64),'broadcastW_'.$e['token'].'_'.$action);
 }
-function achbotBroadcastWorkingPurpose(string $purpose): string {
-    return achbotMessage($purpose==='marketing'?'broadcast.auto.purpose_marketing_label':'broadcast.auto.purpose_service_label');
+function achbotBroadcastWorkingPurpose(?string $purpose): string {
+    return achbotMessage(match($purpose){'marketing'=>'broadcast.auto.purpose_marketing_label',
+        'service'=>'broadcast.auto.purpose_service_label',default=>'broadcast.auto.unset'});
 }
 function achbotBroadcastWorkingMode(?array $c): string {
     return $c===null?achbotMessage('broadcast.auto.immediate'):achbotAutomationModeLabel($c);
 }
 function achbotBroadcastWorkingGroup(mysqli $db,?string $group,int $now): string {
+    if ($group==='campaign') return achbotMessage('payment.campaigns.stage_live_audience');
     if ($group===null) return achbotMessage('broadcast.auto.unset');
     $snapshot=achbotBroadcastSnapshot($db,$group,$now);
-    return $snapshot===null?achbotMessage('broadcast.auto.audience_unavailable'):achbotBroadcastAudienceLabel($snapshot);
+    return $snapshot===null?achbotMessage('broadcast.auto.audience_unavailable').(str_starts_with($group,'seg_')?' — #'.substr($group,4):''):achbotBroadcastAudienceLabel($snapshot);
 }
 function achbotBroadcastWorkingTitle(array $d): string {
     return $d['title']!==''?$d['title']:achbotMessage('payment.promotions.draft_untitled');
@@ -61,16 +64,18 @@ function achbotBroadcastWorkingPlanLabels(mysqli $db): array {
         $names[$id.':'.$p['catid']]='#'.$id.' — '.$p['title'].' / '.$p['server_title'].' / '.$p['category_title'];
     return $names;
 }
-function achbotBroadcastWorkingSummary(mysqli $db,array $d,int $now,?array $facts=null): array {
+function achbotBroadcastWorkingSummary(mysqli $db,array $d,int $now,?array $facts=null,?string $modeLabel=null): array {
     $job=achbotBroadcastWorkingJob($d);$rows=[
         [Rich\label('title'),achbotBroadcastWorkingTitle($d)],
         [Rich\label('audience'),$facts===null?achbotBroadcastWorkingGroup($db,$d['group'],$now):achbotBroadcastAudienceLabel($facts['snapshot'])],
         [Rich\label('type'),achbotBroadcastWorkingPurpose($d['purpose'])],
-        [achbotMessage('admin_rich.broadcast_mode'),achbotBroadcastWorkingMode($d['schedule'])],
+        [achbotMessage('admin_rich.broadcast_mode'),$modeLabel??(!empty($d['copy_schedule_unknown'])?achbotMessage('broadcast.auto.unset'):achbotBroadcastWorkingMode($d['schedule']))],
         [achbotMessage('broadcast.composer.content'),achbotMessage($job['type']==='draft'?'broadcast.auto.content_missing':'broadcast.auto.content_saved').($job['type']==='draft'?'':' — '.achbotMessage('broadcast.composer.type_'.$job['type']))]
     ];
     if ($facts!==null) $rows[]=[achbotMessage('admin_rich.broadcast_eligible'),number_format($facts['count'])];
     $blocks=[Rich\facts($rows,'right'),...achbotBroadcastWorkingScheduleBlocks($d['schedule'])];
+    foreach (achbotPromotionCopyReviewLines($d,$now) as $line) $blocks[]=Rich\paragraph($line);
+    if (!empty($d['copy_schedule_unknown'])) $blocks[]=Rich\paragraph(achbotMessage('broadcast.composer.schedule_required'));
     if ($job['type']!=='draft') {
         $blocks[]=Rich\paragraph(achbotBroadcastButtonSummary($job));
         if ($facts!==null && ($buttons=achbotBroadcastButtonRows($job))) {
@@ -131,6 +136,8 @@ function achbotBroadcastWorkingDurationSet(array &$e,int $value): void {
     unset($e['duration'],$e['unit']);
 }
 function achbotBroadcastWorkingSelectMode(array &$d,string $mode): void {
+    unset($d['copy_schedule_unknown']);
+    if ($mode!=='condition') unset($d['schedule_start_on_activation']);
     if ($mode==='now') {
         if ($d['id']!==null) throw new DomainException('automation_edit_requires_schedule');
         $d['schedule']=null;return;
@@ -146,6 +153,7 @@ function achbotBroadcastWorkingInputScreen(string $screen): bool {
         'button_label','button_url','button_plan_search'],true);
 }
 function achbotBroadcastWorkingView(mysqli $db,array $e,int $now): array {
+    if (isset($e['campaign_parent']) && ($view=achbotCampaignStageComposerView($db,$e,$now))!==null) return $view;
     $d=$e['draft'];$screen=$e['screen'];$rows=[];$blocks=[];$title='';
     $add=static function(string $label,string $action) use($e,&$rows):void {$rows[]=achbotBroadcastWorkingRow($e,$label,$action);};
     $msg=static function(string $key) use($add):void {$add(achbotMessage('broadcast.composer.'.$key),$key);};
@@ -177,6 +185,8 @@ function achbotBroadcastWorkingView(mysqli $db,array $e,int $now): array {
     } elseif ($screen==='audience') {
         $title=achbotMessage('broadcast.composer.audience');$f=$e['picker'];$selected=$e['choice']??$d['group'];
         $blocks[]=Rich\paragraph(achbotBroadcastWorkingGroup($db,$selected,$now));
+        if (isset($e['campaign_parent']) && $f['after']===0 && $f['query']==='')
+            $add(($selected==='campaign'?'✅ ':'').achbotMessage('payment.campaigns.stage_live_audience'),'pick_campaign');
         if ($f['after']===0 && $f['query']==='') foreach (['all','has','none','agents'] as $g)
             $add(($selected===$g?'✅ ':'').groupFa($g),'pick_'.$g);
         $items=achbotPromoGuideList($db,'segments',$f['after'],$f['query'],null);
@@ -198,7 +208,7 @@ function achbotBroadcastWorkingView(mysqli $db,array $e,int $now): array {
         $add(achbotMessage('broadcast.auto.confirm_transition'),'purpose_confirm');
     } elseif ($screen==='schedule') {
         $title=achbotMessage('broadcast.composer.schedule');$c=$d['schedule'];
-        $blocks[]=Rich\paragraph(achbotBroadcastWorkingMode($c));
+        $blocks[]=Rich\paragraph(!empty($d['copy_schedule_unknown'])?achbotMessage('broadcast.composer.schedule_required'):achbotBroadcastWorkingMode($c));
         array_push($blocks,...achbotBroadcastWorkingScheduleBlocks($c));
         $add(achbotMessage('broadcast.composer.choose_mode'),'mode');
         if ($c!==null) {
@@ -215,7 +225,7 @@ function achbotBroadcastWorkingView(mysqli $db,array $e,int $now): array {
         }
     } elseif ($screen==='mode') {
         $title=achbotMessage('broadcast.composer.choose_mode');
-        $c=$d['schedule'];$selected=$e['choice']??($c===null?'now':($c['mode']==='condition'?'condition':($c['period_seconds']>0?'repeat':'once')));
+        $c=$d['schedule'];$selected=$e['choice']??(!empty($d['copy_schedule_unknown'])?null:($c===null?'now':($c['mode']==='condition'?'condition':($c['period_seconds']>0?'repeat':'once'))));
         foreach (['now'=>'immediate','once'=>'once','repeat'=>'repeat','condition'=>'condition'] as $choice=>$label) {
             if ($d['id']!==null && $choice==='now') continue;
             $add(($choice===$selected?'✅ ':'').achbotMessage('broadcast.auto.'.$label),'pick_'.$choice);
@@ -317,6 +327,12 @@ function achbotBroadcastWorkingExit(array $cached,array $e,bool $save,int $now):
             achbotBroadcastRequireOperationsLocked($db,$actor,$primary);
             if ($save) achbotPromotionWorkingSaveLocked($db,$actor,$primary,$e);
         },$update)===null) throw new DomainException('broadcast_draft_stale');
+    if (!$save && isset($e['copy_return'])) {
+        $source=$e['copy_return'];
+        if ($source['kind']==='rule') achbotAutomationRuleView($connection,$actor,(int)$message_id,$source['id']);
+        else achbotBroadcastDispatchDetail($connection,$actor,(int)$message_id,$source['id'],achbotBroadcastDispatchBack($connection,$actor,$source['id']));
+        return;
+    }
     if (!$save && ($e['draft']['id']??null)!==null) {
         achbotAutomationRuleView($connection,$actor,(int)$message_id,$e['draft']['id']);return;
     }
@@ -410,7 +426,8 @@ function achbotBroadcastWorkingInput(array &$e,object $message): void {
         if (!mb_check_encoding($text,'UTF-8')) throw new DomainException('promotion_search');
         achbotGroupListReset($e['picker'],trim($text));$e['screen']=$screen==='audience_search'?'audience':'button_plans';
     } elseif ($screen==='date') {
-        $e['draft']['schedule']['start_at']=achbotAutomationInputValue('date',$text);$e['screen']='schedule';
+        $e['draft']['schedule']['start_at']=achbotAutomationInputValue('date',$text);
+        unset($e['draft']['schedule_start_on_activation']);$e['screen']='schedule';
     } elseif ($screen==='duration_input') achbotBroadcastWorkingDurationSet($e,achbotBroadcastWorkingDurationValue($e['duration'],$e['unit'],$text));
     elseif ($screen==='button_label') {
         if (trim($text)==='' || str_contains($text,"\n") || !mb_check_encoding($text,'UTF-8')) throw new DomainException('broadcast_buttons_invalid');
@@ -445,13 +462,14 @@ function achbotBroadcastWorkingAction(mysqli $db,array &$e,string $action,int $n
         if ($action==='reset_search') {achbotGroupListReset($e['picker']);return;}
     }
     if ($screen==='audience') {
-        if (preg_match('/^pick_(all|has|none|agents|seg_[1-9][0-9]*)$/D',$action,$m)) {
+        if ($action==='pick_campaign' && isset($e['campaign_parent'])) $e['choice']='campaign';
+        elseif (preg_match('/^pick_(all|has|none|agents|seg_[1-9][0-9]*)$/D',$action,$m)) {
             if (!achbotBroadcastSnapshot($db,$m[1],$now)) throw new DomainException('broadcast_group_unavailable');
             $e['choice']=$m[1];
         } elseif ($action==='audience_search') $e['screen']=$action;
         elseif ($action==='audience_confirm') {
             $g=$e['choice']??$d['group'];
-            if ($g===null || !achbotBroadcastSnapshot($db,$g,$now)) throw new DomainException('broadcast_group_unavailable');
+            if ($g===null || (!($g==='campaign' && isset($e['campaign_parent'])) && !achbotBroadcastSnapshot($db,$g,$now))) throw new DomainException('broadcast_group_unavailable');
             $d['group']=$g;$e['screen']='home';unset($e['choice'],$e['picker']);
         } else throw new DomainException('broadcast_draft_stale');
         return;
@@ -550,7 +568,8 @@ function achbotBroadcastWorkingAction(mysqli $db,array &$e,string $action,int $n
 function achbotBroadcastWorkingHandle(mysqli $db,int $actor,int $primary,array $cached,$update): bool {
     $cb=isset($update->callback_query);$action=$update->callback_query->data??null;
     $working=($cached['step']??'')==='broadcastCompose';$entry=$cb&&is_string($action)&&
-        ($action==='broadcastStart'||$action==='broadcastAutoDrafts_0'||preg_match('/^broadcastAutoEdit_[1-9][0-9]*_[a-f0-9]{32}$/D',$action)||
+        ($action==='broadcastStart'||$action==='broadcastAutoDrafts_0'||preg_match('/^broadcastAuto(?:Edit|Copy)_[1-9][0-9]*_[a-f0-9]{32}$/D',$action)||
+            preg_match('/^broadcastCopyDispatch_[1-9][0-9]*_[a-f0-9]{24}$/D',$action)||
             preg_match('/^broadcastDraftReturn_[a-f0-9]{16}$/D',$action));
     $own=$cb&&is_string($action)&&str_starts_with($action,'broadcastW_');
     if (!$entry&&!$own&&!$working) return false;
@@ -567,6 +586,7 @@ function achbotBroadcastWorkingHandle(mysqli $db,int $actor,int $primary,array $
                 if (!$own || !preg_match('/^broadcastW_([a-f0-9]{16})_([a-z0-9_]+)$/D',$action,$m)||!hash_equals($e['token'],$m[1]))
                     throw new DomainException('broadcast_draft_stale');
                 $a=$m[2];$screen=$e['screen'];
+                if (isset($e['campaign_parent']) && achbotCampaignStageComposerAction($cached,$e,$a,$now)) return true;
                 if ($a==='back' && $screen==='home') {
                     if (achbotPromotionWorkingDirty($e)&&empty($e['exit_confirm'])) {
                         $e['exit_confirm']=true;
@@ -581,6 +601,11 @@ function achbotBroadcastWorkingHandle(mysqli $db,int $actor,int $primary,array $
                 if ($a==='confirm'&&$screen==='preview') {achbotBroadcastWorkingFinal($cached,$e,$now);return true;}
                 $before=achbotPromotionWorkingHash($e['draft']);achbotBroadcastWorkingAction($db,$e,$a,$now);
             } else {
+                if (isset($e['campaign_parent']) && in_array($e['screen'],['stage_date','stage_duration'],true)) {
+                    if (($frame->text??null)===achbotMessage('legacy_buttons.cancel')) achbotCampaignStageComposerAction($cached,$e,'back',$now);
+                    else {achbotCampaignStageComposerInput($e,(string)($frame->text??''));achbotBroadcastWorkingShow($cached,$e,false,$now);}
+                    return true;
+                }
                 if (!achbotBroadcastWorkingInputScreen($e['screen'])) return true;
                 if (($frame->text??null)===achbotMessage('legacy_buttons.cancel')) {achbotBroadcastWorkingBack($e);}
                 else {unset($e['exit_confirm']);$before=achbotPromotionWorkingHash($e['draft']);achbotBroadcastWorkingInput($e,$frame);}
@@ -607,8 +632,21 @@ function achbotBroadcastWorkingHandle(mysqli $db,int $actor,int $primary,array $
             $browser=achbotGroupDraftBrowse(null,'broadcast');$browser['broadcast_origin']=$origin;
             achbotGroupRouteShow($cached,$browser,true,$now);return true;
         }
-        $draft=achbotBroadcastWorkingDraft();
-        if (preg_match('/^broadcastAutoEdit_([1-9][0-9]*)_([a-f0-9]{32})$/D',$action,$m)) {
+        $draft=achbotBroadcastWorkingDraft();$copyReturn=null;
+        if (preg_match('/^broadcastCopyDispatch_([1-9][0-9]*)_([a-f0-9]{24})$/D',$action,$m)) {
+            $id=(int)$m[1];$job=achbotBroadcastDispatchRead($db,$id);
+            if (!$job || !hash_equals(achbotBroadcastCopyFingerprint($job),$m[2])) throw new DomainException('broadcast_draft_stale');
+            $draft=achbotBroadcastCopyDraft($job);
+            $copyReturn=['kind'=>'dispatch','id'=>$id];
+        } elseif (preg_match('/^broadcastAutoCopy_([1-9][0-9]*)_([a-f0-9]{32})$/D',$action,$m)) {
+            $id=(int)$m[1];$rule=achbotProviderRow($db,'SELECT * FROM broadcast_automations WHERE id=?','i',[$id]);
+            if (!$rule || !hash_equals($rule['revision'],$m[2])) throw new DomainException('automation_state_stale');
+            $job=achbotProviderRow($db,'SELECT * FROM send_list WHERE id=?','i',[(int)$rule['template_job_id']]);
+            if (!$job) throw new DomainException('automation_template_unavailable');
+            $draft=achbotBroadcastCopyDraft($job,$rule);
+            $origin=achbotAutomationRuleOrigin($origin??['kind'=>'admin'],$id,achbotAutomationRuleCursor($origin,$id),$rule['state']);
+            $copyReturn=['kind'=>'rule','id'=>$id];
+        } elseif (preg_match('/^broadcastAutoEdit_([1-9][0-9]*)_([a-f0-9]{32})$/D',$action,$m)) {
             $rule=achbotProviderRow($db,'SELECT * FROM broadcast_automations WHERE id=?','i',[(int)$m[1]]);
             if (!$rule||!hash_equals($rule['revision'],$m[2])) throw new DomainException('automation_state_stale');
             $job=achbotProviderRow($db,'SELECT * FROM send_list WHERE id=?','i',[(int)$rule['template_job_id']]);
@@ -616,14 +654,18 @@ function achbotBroadcastWorkingHandle(mysqli $db,int $actor,int $primary,array $
             $origin=achbotAutomationRuleOrigin($origin??['kind'=>'admin'],$id,achbotAutomationRuleCursor($origin,$id),$rule['state']);
             $draft=achbotBroadcastWorkingDraft($rule,$job);
         }
-        achbotBroadcastWorkingShow($cached,achbotBroadcastWorkingSession($draft,null,$origin),true,$now);
+        $e=achbotBroadcastWorkingSession($draft,null,$origin);
+        if ($copyReturn!==null) $e['copy_return']=$copyReturn;
+        achbotBroadcastWorkingShow($cached,$e,true,$now);
     } catch (Throwable $error) {
         if (!$error instanceof DomainException && !$error instanceof InvalidArgumentException)
             error_log('achbot_broadcast_composer_unconfirmed actor='.$actor.' class='.get_class($error));
         $key=match($error->getMessage()){
+            'campaign_stage_stale'=>'broadcast.auto.invalid_or_stale',
             'broadcast_title_invalid','broadcast_title_too_long'=>'broadcast.composer.title_prompt',
             'broadcast_content_invalid'=>'broadcast.composer.content_required',
             'broadcast_group_unavailable'=>'broadcast.composer.audience_required',
+            'broadcast_purpose_invalid'=>'broadcast.composer.purpose',
             'automation_date'=>'broadcast.auto.date_invalid',
             'automation_minutes'=>'broadcast.auto.minutes_invalid',
             'automation_config'=>'broadcast.composer.schedule_required',

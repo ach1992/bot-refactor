@@ -21,7 +21,7 @@ function achbotPromotionDraftActor(mysqli $db,int $actor,int $primary,bool $lock
 }
 function achbotPromotionDraftIdentity(array $draft): array {
     $mode=$draft['mode']??null;$id=$draft['id']??null;$revision=$draft['revision']??null;
-    if (!in_array($mode,['campaign','coupon','segment','gift','topup','broadcast'],true) ||
+    if (!in_array($mode,['campaign','coupon','segment','gift','topup','reward','broadcast'],true) ||
         ($id===null ? $revision!==null :
             !is_int($id) || $id<=0 || !is_string($revision) || !preg_match('/^[a-f0-9]{64}$/D',$revision)))
         throw new InvalidArgumentException('promotion_draft_identity');
@@ -118,13 +118,57 @@ function achbotPromotionDraftWriteLocked(mysqli $db,int $actor,int $primary,stri
     $n=$q->affected_rows;$q->close();
     if ($n!==1 || $db->warning_count!==0) throw new RuntimeException('promotion_draft_write');
 }
+/** A clone is authored content, not a replay of the source's admission,
+ * remaining allowance, or history. Legacy rows may retain only resolved
+ * instants and remaining quota; never invent missing authoring intent. */
+function achbotPromotionDraftCopyTitle(string $title): string {
+    return mb_substr(achbotMessage('payment.promotions.copy_title',['title'=>$title]),0,255,'UTF-8');
+}
+function achbotCampaignCopyFingerprint(mysqli $db,array $row,?array $stages=null): string {
+    require_once __DIR__.'/../Broadcast/CampaignStages.php';
+    $stages??=achbotCampaignStageDrafts($db,(int)$row['id']);
+    return substr(hash('sha256',achbotServiceJson([achbotPromotionRuleRevision($row),$stages])),0,24);
+}
+function achbotCampaignCopyDraft(mysqli $db,array $row,int $now,?array $stages=null): array {
+    $draft=achbotPromotionAdminDraft($row,'campaign',$now,true);
+    $draft['id']=$draft['revision']=null;
+    $draft['title']=achbotPromotionDraftCopyTitle($draft['title']);
+    $authoring=$draft['config']['authoring']??[];
+    unset($draft['config']['authoring']);
+    // expire_count is live remaining allowance, not the original configured total.
+    $draft['remaining']=$draft['original_remaining']=$authoring['initial_quota']??null;
+    if (!empty($authoring['start_on_activation'])) $draft['start']=0;
+    if (isset($authoring['relative_duration'])) {
+        $draft['relative_duration']=$authoring['relative_duration'];$draft['end']=null;
+    }
+    $draft['remaining_changed']=false;
+    $draft['schedule_changed']=true;
+    $draft['copy_new']=true;
+    require_once __DIR__.'/../Broadcast/CampaignStages.php';
+    $stages??=achbotCampaignStageDrafts($db,(int)$row['id']);
+    if ($stages) $draft['stages']=achbotCampaignStageCopy($stages);
+    return $draft;
+}
+function achbotPromotionCopyReviewLines(array $draft,int $now): array {
+    if (empty($draft['copy_new'])) return [];
+    $lines=[achbotMessage('payment.promotions.copy_review')];
+    if ($draft['mode']==='campaign') {
+        if ($draft['remaining']===null) $lines[]=achbotMessage('payment.promotions.copy_quota_unknown');
+        if (isset($draft['copy_stage_selection'])) $lines[]=achbotMessage('payment.campaigns.copy_stage_summary',$draft['copy_stage_selection']);
+    }
+    $past=$draft['mode']==='broadcast'
+        ? (($draft['schedule']['start_at']??0)>0 && $draft['schedule']['start_at']<=$now)
+        : (($draft['start']??0)>0 && $draft['start']<=$now || isset($draft['end']) && $draft['end']<=$now);
+    if ($past) $lines[]=achbotMessage('payment.promotions.copy_past_schedule');
+    return $lines;
+}
 /** Explicit-save editors keep the working definition and its last saved
  * identity separate. The working row is only a preview input; it is not
  * a durable draft until the editor explicitly saves or confirms it. */
 function achbotPromotionWorkingState(array $draft,?array $saved=null): array {
     return ['draft'=>$draft,'working_key'=>$saved['draft_key']??bin2hex(random_bytes(16)),
         'working_revision'=>bin2hex(random_bytes(16)),'saved_revision'=>$saved['revision']??null,
-        'baseline'=>achbotPromotionWorkingHash($draft)];
+        'baseline'=>$saved===null && !empty($draft['copy_new'])?'':achbotPromotionWorkingHash($draft)];
 }
 function achbotPromotionWorkingHash(array $draft): string {
     return hash('sha256',achbotServiceJson($draft));
@@ -158,7 +202,7 @@ function achbotPromotionDraftFacts(mysqli $db,array $row,int $actor,string $acti
     $draft=$row['draft'];[$mode,$id,$revision]=achbotPromotionDraftIdentity($draft);
     if ($mode==='broadcast') throw new LogicException('broadcast_draft_owner');
     $groups=[];$count=null;$candidate=null;$config=null;$required=null;$remaining=null;
-    $references=[];$targets=['references'=>[],'complete'=>true];$complete=true;$dependencies=null;$referenceRevisions=[];
+    $references=[];$targets=['references'=>[],'complete'=>true];$complete=true;$dependencies=null;$referenceRevisions=[];$stagePlan=null;
     if ($mode==='segment') {
         if ($action!=='apply') throw new InvalidArgumentException('promotion_draft_action');
         if (!is_string($draft['title']??null) || trim($draft['title'])==='' ||
@@ -173,6 +217,19 @@ function achbotPromotionDraftFacts(mysqli $db,array $row,int $actor,string $acti
         $referenceRevisions=$resolved['dependencies'];
         if (!$locked && $measure) $count=achbotAudienceCount($db,$resolved['definition'],$now);
         if (!$locked && $id!==null) $dependencies=achbotPromotionSegmentDependencies($db,$id,$now);
+    } elseif (!empty($draft['stage_only'])) {
+        // A linked message can still be edited after the offer expires
+        // naturally. Never revalidate or write unrelated commercial fields.
+        if ($mode!=='campaign' || $id===null || $action!=='apply') throw new DomainException('promotion_draft_action');
+        $current=achbotPromotionAdminRule($db,$id,$mode,$locked);
+        if (!$current || $current['archived_at']!==null || $current['ended_at']!==null ||
+            !hash_equals(achbotPromotionRuleRevision($current),$revision))
+            throw new DomainException('promotion_draft_target_changed');
+        $candidate=$current;$config=achbotPromotionRuleConfig($current,$now);
+        $remaining=(int)$current['expire_count'];
+        require_once __DIR__.'/../Broadcast/CampaignStages.php';
+        $stagePlan=achbotCampaignStagePlan($db,$draft,$candidate,$now,$locked,$measure);
+        if ($stagePlan===null) throw new DomainException('campaign_stage_stale');
     } else {
         if (!in_array($action,['apply','activate'],true) || ($action==='activate' && $mode==='coupon' && $id!==null) || ($mode==='coupon' && $id===null && $action!=='activate'))
             throw new InvalidArgumentException('promotion_draft_action');
@@ -203,13 +260,18 @@ function achbotPromotionDraftFacts(mysqli $db,array $row,int $actor,string $acti
             ?achbotPromotionAdminRemainingValue($db,$current,$draft,$locked)
             :$draft['remaining'];
         if (!$locked && $measure && $complete) $count=achbotAudienceCount($db,$aud['definition'],$now);
+        if ($mode==='campaign' && $complete && $targets['complete']) {
+            require_once __DIR__.'/../Broadcast/CampaignStages.php';
+            $stagePlan=achbotCampaignStagePlan($db,$draft,$candidate,$now,$locked,$measure);
+        }
     }
     $identity=[$row['draft_key'],$row['revision'],$actor,$action,$draft,$groups];
     if ($referenceRevisions) $identity[]=$referenceRevisions;
+    if ($stagePlan!==null) $identity[]=$stagePlan['proof'];
     $token=substr(hash('sha256',achbotServiceJson($identity)),0,24);
     return ['token'=>$complete && $targets['complete']?$token:null,'identity'=>$token,'count'=>$count,'count_available'=>$complete,
         'draft'=>$draft,'candidate'=>$candidate,'action'=>$action,'groups'=>$references,'config'=>$config,
-        'required'=>$required,'targets'=>$targets['references'],'display_remaining'=>$remaining,'dependencies'=>$dependencies,
+        'required'=>$required,'targets'=>$targets['references'],'display_remaining'=>$remaining,'dependencies'=>$dependencies,'stage_plan'=>$stagePlan,
         'previous'=>$inspect && !$locked && $current!==null?
             ($mode==='segment'?['mode'=>'segment','id'=>$id,'title'=>$current['title'],'definition'=>achbotSegmentSourceDefinition($current)]:
                 achbotPromotionAdminDraft($current,$mode,$now,true)):null];
@@ -243,13 +305,15 @@ function achbotPromotionDraftApplyLocked(mysqli $db,int $actor,int $primary,stri
     } else {
         $source=hash('sha256','promotion_draft_source:'.$key.':'.$row['revision']);
         $input=hash('sha256','promotion_draft_input:'.$key.':'.$row['revision']);
-        $id=achbotPromotionAdminSaveLocked($db,$actor,$primary,$draft,$now,$source,$input);
+        $id=!empty($draft['stage_only'])?$draft['id']:achbotPromotionAdminSaveLocked($db,$actor,$primary,$draft,$now,$source,$input);
         if ($action==='activate' && $draft['mode']!=='coupon') {
             $r=achbotPromotionAdminRule($db,$id,$draft['mode'],true);
             $preview=$r?achbotPromotionAdminPreview($db,$r,$now,true):null;
             if (!$preview) throw new DomainException('promotion_preview_stale');
             achbotPromotionAdminStateLocked($db,$actor,$primary,$id,'enable',$preview['token'],$now);
         }
+        if ($draft['mode']==='campaign' && $facts['stage_plan']!==null)
+            achbotCampaignStageApplyLocked($db,$actor,$primary,$id,$facts['stage_plan'],$now);
     }
     achbotPromotionDraftCompleteLocked($db,$key,$row['revision'],$action,$token,$id);
     return $id;

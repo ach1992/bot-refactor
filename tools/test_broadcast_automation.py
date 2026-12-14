@@ -550,6 +550,8 @@ def main():
 
     cases.extend(verify_service_modes())
     cases.extend(verify_large_consumers())
+    from test_campaign_stages import verify_campaign_stages
+    cases.extend(verify_campaign_stages())
     result=dict(status='PASS',complete=True,cases=len(cases),scenarios=cases,external_requests=0,retention_metrics=retention_metrics)
     if args.report:args.report.write_text(json.dumps(result,indent=2)+'\n')
     print(json.dumps(result,ensure_ascii=False))

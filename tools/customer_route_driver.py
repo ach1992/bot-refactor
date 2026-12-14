@@ -458,7 +458,7 @@ case 'retention_fixture':
 case 'wallet_bonus_recovery_fixture':
     require_once $root.'/src/Finance/WalletPromotions.php';
     require_once $root.'/src/Finance/PaymentCredit.php';
-    $events[]=['recovered',achbotWalletTopupRecoverBatch($connection,9001,45)];break;
+    $events[]=['recovered',achbotWalletTopupRecoverBatch($connection,9001,(int)($spec['limit']??45))];break;
 case 'wallet_gift':
     require $root.'/src/Finance/Routes/WalletGift.php';break;
 case 'wallet_promotion_policy_fixture':
