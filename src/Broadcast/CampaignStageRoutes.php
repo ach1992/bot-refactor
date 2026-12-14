@@ -287,7 +287,7 @@ function achbotCampaignStagePreviewSections(mysqli $db,array $plan,array $draft,
         $date=['date'=>achbotAutomationDate($time['start'])];
         $lines=[achbotCampaignStageTimingLabel($s['timing']),
             $time['relative']?achbotMessage('payment.campaigns.stage_estimated_date',$date):achbotMessage('payment.campaigns.stage_resolved_date',$date),
-            achbotMessage('payment.campaigns.stage_admission_window').': '.achbotAutomationDuration($s['timing']['grace_seconds']),
+            achbotMessage('payment.campaigns.stage_admission_window').': '.achbotPromotionDurationLabel($s['timing']['grace_seconds']),
             achbotBroadcastWorkingPurpose($s['message']['purpose']),
             Rich\label('audience').': '.achbotBroadcastWorkingGroup($db,$s['message']['group'],$now),
             isset($counts[$s['key']])?achbotMessage('payment.campaigns.stage_estimate',['count'=>number_format($counts[$s['key']])]):achbotMessage('payment.campaigns.stage_count_pending'),

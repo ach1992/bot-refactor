@@ -60,16 +60,18 @@ function achbotPromotionEvaluationReason(?string $reason): string {
         'discount_not_for_user'=>'payment.promotions.evaluation_customer_reason',
         'discount_min_price'=>'payment.promotions.evaluation_min_reason',
         'discount_user_limit'=>'payment.promotions.evaluation_limit_reason',
-        'reward_stacking_not_allowed'=>'payment.promotions.evaluation_stack_reason',
+        'reward_stacking_not_allowed','discount_campaign_incompatible'=>'payment.promotions.evaluation_stack_reason',
+        'coupon_not_supported_for_auto_renew'=>'payment.promotions.evaluation_auto_coupon',
         'higher_priority_reward','higher_priority_campaign'=>'payment.promotions.evaluation_displaced',
         'coupon_not_explicitly_entered'=>'payment.promotions.evaluation_not_requested',
         'eligible'=>'payment.promotions.evaluation_applied',
         'discount_not_found','service_plan_unavailable','checkout_view_target_unavailable','checkout_managed_service_unavailable',
-        'checkout_order_changed','checkout_addon_changed','service_auto_ineligible'=>'payment.promotions.evaluation_availability_reason',
-        'checkout_owner_unavailable','checkout_sales_disabled','checkout_custom_unavailable'=>'payment.promotions.evaluation_service_reason',
+        'checkout_order_changed','checkout_addon_changed','service_auto_ineligible','service_auto_threshold_invalid'=>'payment.promotions.evaluation_availability_reason',
+        'checkout_owner_unavailable','checkout_sales_disabled','checkout_custom_unavailable','checkout_units_invalid'=>'payment.promotions.evaluation_service_reason',
         'prospective_policy_not_activated'=>'payment.promotions.evaluation_prospective_reason',
         'new_rule_after_existing_equal_priority_assumption'=>'payment.promotions.evaluation_priority_reason',
-        'automatic_renewal_cycle_and_threshold_unobserved','addon_current_native_entitlement_unobserved','addon_current_native_scope_unobserved'=>'payment.promotions.evaluation_native_reason',
+        'automatic_renewal_cycle_and_threshold_unobserved','addon_current_native_entitlement_unobserved','addon_current_native_scope_unobserved',
+        'promotion_cross_addon_native_unavailable','checkout_order_identity_unavailable'=>'payment.promotions.evaluation_native_reason',
         'discount_no_monetary_method'=>'payment.promotions.evaluation_payment_unavailable',
         'discount_payment_method_unknown'=>'payment.promotions.evaluation_payment_unknown',
         'reward_net_debit_conditional'=>'payment.promotions.evaluation_net_reason',
@@ -83,21 +85,31 @@ function achbotPromotionEvaluationReason(?string $reason): string {
 function achbotPromotionEvaluationMoney(?int $amount): string {
     return $amount===null?achbotMessage('payment.promotions.evaluation_unknown'):number_format($amount).achbotMessage('labels.currency_toman_suffix');
 }
-function achbotPromotionEvaluationFacts(array $q): array {
+function achbotPromotionEvaluationFacts(array $q,string $route): array {
     $f=[[achbotMessage('admin_rich.status'),achbotPromotionEvaluationStatus($q['status'])]];
     if (isset($q['base_toman'])) {
         $f[]=[achbotMessage('payment.promotions.evaluation_base'),achbotPromotionEvaluationMoney($q['base_toman'])];
         $f[]=[achbotMessage('payment.promotions.evaluation_price'),achbotPromotionEvaluationMoney($q['final_price_toman'])];
         if ($q['conditional_price_toman']!==null)
             $f[]=[achbotMessage('payment.promotions.evaluation_conditional_price'),achbotPromotionEvaluationMoney($q['conditional_price_toman'])];
+        if ($q['quantity']>1) $f[]=[achbotMessage('payment.promotions.evaluation_quantity'),number_format($q['quantity'])];
+        $addon=in_array($route,['day','volume'],true);
         foreach (['days'=>'duration_seconds','volume'=>'volume_bytes'] as $field=>$key) {
             $u=$q['units'][$key]['effective_per_item'];
-            $label=achbotMessage($field==='days'?'payment.promotions.evaluation_result_days':'payment.promotions.evaluation_result_volume');
+            $label=achbotMessage($field==='days'?
+                ($addon?'payment.promotions.evaluation_added_days':'payment.promotions.evaluation_result_days'):
+                ($addon?'payment.promotions.evaluation_added_volume':'payment.promotions.evaluation_result_volume'));
             $value=$field==='days'?achbotPromotionDurationLabel($u):
                 (!empty($q['unlimited_volume'])?achbotMessage('operational_reports.unlimited_volume'):
                     achbotUnitLabel(achbotUnitEncode($u,$field),$field,true,true));
             if (($q['units_qualification']??null)==='conditional') $value=achbotMessage('payment.promotions.evaluation_conditional').' — '.$value;
             $f[]=[$label,$value];
+        }
+        if (($q['coupon_reason']??null)!==null) {
+            $couponLabel=achbotPromotionEvaluationReason($q['coupon_reason']);
+            if (($q['coupon']['application_status']??null)==='conditional_candidate')
+                $couponLabel=achbotMessage('payment.promotions.evaluation_conditional').' — '.$couponLabel;
+            $f[]=[achbotMessage('payment.promotions.evaluation_coupon_result'),$couponLabel];
         }
         $reward=$q['reward_qualification']??null;
         $f[]=[achbotMessage('payment.promotions.evaluation_reward'),achbotPromotionEvaluationMoney(match($reward){
@@ -160,9 +172,15 @@ function achbotPromotionEvaluationView(array $e,?array $result=null): array {
         $add(achbotMessage('payment.customer_groups.back'),'eval_form');
     } elseif ($screen==='eval_result'&&$result!==null) {
         $blocks[]=Rich\paragraph(achbotMessage('payment.promotions.evaluation_at',['at'=>(new DateTimeImmutable('@'.$result['observed_at']))->setTimezone(new DateTimeZone('Asia/Tehran'))->format('Y-m-d H:i:s')]));
-        foreach (['ordinary'=>'evaluation_current','prospective'=>'evaluation_proposed'] as $k=>$label) {
+        // Keep the request identity visible next to the comparison.
+        // Do not expose the private coupon code or provider identifiers.
+        $context=[achbotMessage('payment.promotions.routes').': '.$routes[$route]];
+        foreach (achbotPromotionEvaluationFields($r) as $field=>$label)
+            $context[]=$label.': '.achbotPromotionEvaluationValue($r,$field);
+        $blocks[]=Rich\paragraph(implode("\n",$context));
+        foreach (['ordinary','prospective'] as $k) {
             $blocks[]=Rich\heading(achbotMessage($k==='ordinary'?'payment.promotions.evaluation_current':'payment.promotions.evaluation_proposed'));
-            $blocks[]=Rich\facts(achbotPromotionEvaluationFacts($result[$k]),'right');
+            $blocks[]=Rich\facts(achbotPromotionEvaluationFacts($result[$k],$route),'right');
         }
         $outcome=$result['prospective']['offer_outcome']??null;
         if ($outcome!==null) {
@@ -219,10 +237,24 @@ function achbotPromotionEvaluationRoute(array $cached,array $e,bool $callback,st
         $n=$e['guide'];$r=$n['request'];
         if ($callback&&$action==='eval_back') {
             $e['guide']=['screen'=>'preview'];$e['field']=null;$e['token']=bin2hex(random_bytes(8));
-            $p=achbotCommercialPreviewSnapshot($connection,(int)$from_id,(int)$admin,$e,$now,false);
-            if (!hash_equals($e['preview']['projection'],$p['projection'])||!hash_equals($e['preview']['token'],$p['token']??'')) {
-                unset($e['preview']);$e['guide']=['screen'=>'home'];
-                achbotCommercialShow($cached,$e,true,$now);return true;
+            // Returning is navigation, not approval. A changed target or
+            // validation failure must not trap the actor inside evaluation.
+            // Storage/authorization failures still propagate.
+            try {$p=achbotCommercialPreviewSnapshot($connection,(int)$from_id,(int)$admin,$e,$now,false);}
+            catch (DomainException|InvalidArgumentException $error) {
+                if (in_array($error->getMessage(),['promotion_admin_unauthorized','promotion_draft_actor'],true)) throw $error;
+                $p=null;
+            }
+            if ($p===null||!hash_equals($e['preview']['projection'],$p['projection'])||!hash_equals($e['preview']['token'],$p['token']??'')) {
+                unset($e['preview']);
+                if (!empty($e['resume'])) {
+                    // Resume is a saved-rule approval, not an edit session.
+                    achbotCommercialExit($cached,$e,false,$now);
+                } else {
+                    $e['guide']=['screen'=>'home'];
+                    achbotCommercialShow($cached,$e,true,$now);
+                }
+                alert(achbotMessage('payment.promotions.error_stale'),true);return true;
             }
             achbotGroupRouteTransition($cached,$e);achbotPromotionEmit(achbotCommercialPreviewView($e,$p),true);return true;
         }

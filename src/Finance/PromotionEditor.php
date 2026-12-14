@@ -742,7 +742,7 @@ function achbotPromotionSample(mysqli $db,array $row,array $config,int $now): st
             if ($v['saving']===0 && $v['bonus_days']===0 && $v['bonus_volume']===0) continue;
             return achbotMessageHtml('payment.promotions.plan_sample',[
                 'route'=>achbotPromoGuideRoutes()[$route],'plan'=>$plan['title'],'base'=>number_format($base['price']),
-                'final'=>number_format($v['price']),'volume'=>achbotUnitTransitionLabel($base['volume'],$v['volume'],'volume'),
+                'final'=>number_format($v['price']),'volume'=>$volume===0?achbotMessage('operational_reports.unlimited_volume'):achbotUnitTransitionLabel($base['volume'],$v['volume'],'volume'),
                 'days'=>achbotUnitTransitionLabel($base['days'],$v['days'],'days')]);
         }
     } while (count($plans)===200);

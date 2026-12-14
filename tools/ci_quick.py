@@ -650,6 +650,8 @@ REQUIRED_SCENARIOS = {
         "campaign_guided_cycle_anchor_duration_cancel_exact_parity",
         "commercial_native_evaluation_current_proposed_selected_stale_authorization_readonly",
         "commercial_native_coupon_reward_evaluation_readonly",
+        "commercial_native_all_service_routes_conditional_units_and_wallet_readonly",
+        "commercial_native_evaluation_stale_original_returns_without_approval",
         "campaign_native_verified_history_basis_tier_editor",
         "campaign_native_candidate_cadence_cycle_editor",
         "reward_native_tier_editor_activation_and_empty_report",

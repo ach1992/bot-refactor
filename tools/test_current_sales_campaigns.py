@@ -52,8 +52,8 @@ case 'commercial_quote_probe':
         def body(r):
             return json.dumps([ev[1] for ev in r['events'] if ev[0] in ('send','edit')],ensure_ascii=False)
         def rich_payload(r):
-            payload=next(ev[1] for ev in reversed(r['events']) if ev[0] in ('send','edit'))
-            assert isinstance(payload,dict),payload
+            payload=next((ev[1] for ev in reversed(r['events']) if ev[0] in ('send','edit')),None)
+            assert isinstance(payload,dict),r
             return payload
         def rich(r):
             return visible_body(rich_payload(r))
@@ -610,6 +610,8 @@ case 'commercial_quote_probe':
         r=follow(r,'promoReport_')
         assert controls(r),r
         assert message('admin_rich.promised_bonus') in rich(r),rich(r)
+        assert message('admin_rich.pending_reward') in rich(r) and message('payment.campaigns.filter_time_basis') in rich(r),rich(r)
+        assert saved_facts(r)[message('admin_rich.pending_reward')]=='0'
         cases.append('reward_native_tier_editor_activation_and_empty_report')
 
 
@@ -618,7 +620,7 @@ case 'commercial_quote_probe':
         # shared read contract. Only this disposable fixture's rules are paused.
         sql("UPDATE discounts SET is_active=0; UPDATE server_plans SET price=1000 WHERE id=7")
         def evaluation_snapshot():
-            return sql("CHECKSUM TABLE customer_segments,promotion_admin_drafts,discounts,pays,wallet_entries,discount_redemptions,discount_allowance_adjustments,service_operations,service_effects,orders_list,send_list,payment_attempts")
+            return (sql("CHECKSUM TABLE customer_segments,promotion_admin_drafts,discounts,pays,wallet_entries,discount_redemptions,discount_allowance_adjustments,service_operations,service_effects,service_mutations,orders_list,send_list,broadcast_automations,payment_attempts"),sql("SELECT userid,wallet FROM users WHERE userid IN (1001,9001) ORDER BY userid"))
         def result_facts(r):
             payload=rich_payload(r)
             visible_body(payload)
@@ -715,6 +717,148 @@ case 'commercial_quote_probe':
             cb=actions(r)['exit']['callback_data'];run(callback=cb);run(callback=cb)
             assert evaluation_snapshot()==before
         cases.append('commercial_native_coupon_reward_evaluation_readonly')
+
+        # Every supported service route reaches the same native read owner.
+        # Seed an owned local linkage, never invoke the remote provider.
+        settings['renewAutoState']='on'
+        sql("UPDATE setting SET value='"+json.dumps(settings)+"' WHERE type='BOT_STATES'")
+        oid=run('seed_order',actor=1001)['events'][0][1]
+        sql(f"UPDATE orders_list SET autoRenew='on' WHERE id={oid}")
+        sql("INSERT INTO increase_day(id,volume,price) VALUES (7,5,40); INSERT INTO increase_plan(id,volume,price) VALUES (8,3,60)")
+        r=open_campaign('Managed evaluation')
+        r=tap(r,'section_benefits','field_money','choose_percent');r=run(text='۲۰')
+        r=tap(r,'home','section_scope','field_routes','toggle_auto_renew','toggle_day','toggle_volume','confirm_selection','home','preview')
+        original=state();d=original['draft']
+        scenario=dict(mode='campaign',terms={k:d[k] for k in ('title','config','type','amount','min','cap','start','end','priority','remaining','limit')})
+        before=evaluation_snapshot()
+        r=tap(r,'eval_open','eval_input_customer_id');r=run(text='1001')
+        def evaluate_route(r,route,**fields):
+            r=tap(r,'eval_routes','eval_route_'+route)
+            for key,val in fields.items():
+                r=tap(r,'eval_input_'+key);r=run(text=str(val))
+            assert 'eval_run' in actions(r),(route,r)
+            return r
+        def result_label(r,key,idx=1):
+            return result_facts(r)[idx][message('payment.promotions.'+key)]
+        req=dict(customer_id=1001,route='custom',plan_id=7,days=3,volume=2,quantity=1)
+        r=evaluate_route(r,'custom',plan_id=7,days=3,volume=2)
+        assert 'eval_input_quantity' not in actions(r)
+        r=tap(r,'eval_run')
+        q=assert_quote(r,req,scenario)
+        assert q['ordinary']['base_toman']==80 and q['prospective']['final_price_toman']==64,q
+        assert result_label(r,'evaluation_result_days')==message('payment.promotions.duration_days',value=3)
+        assert result_label(r,'evaluation_result_volume')==message('plan_units.gb_short',value=2)
+        assert evaluation_snapshot()==before and state()['draft']==d
+        r=evaluate_route(tap(r,'eval_form'),'renew',order_id=oid)
+        assert 'eval_input_plan_id' not in actions(r)
+        r=tap(r,'eval_run')
+        q=assert_quote(r,dict(customer_id=1001,route='renew',order_id=oid),scenario)
+        assert q['ordinary']['final_price_toman']==1000 and q['prospective']['final_price_toman']==800,q
+        assert evaluation_snapshot()==before
+        # Automatic renewal is a Wallet-only conditional local observation.
+        r=evaluate_route(tap(r,'eval_form'),'auto_renew',order_id=oid)
+        r=tap(r,'eval_payment')
+        assert set(actions(r))=={'eval_pay_any','eval_pay_0','eval_form'},r
+        r=tap(r,'eval_pay_0','eval_input_coupon_code');r=run(text='NOT_VALID_FOR_AUTO')
+        r=tap(r,'eval_run')
+        req=dict(customer_id=1001,route='auto_renew',order_id=oid,payment=dict(method='wallet',network=None),coupon_code='NOT_VALID_FOR_AUTO')
+        q=assert_quote(r,req,scenario)
+        assert q['ordinary']['status']=='conditional' and q['prospective']['payment']['wallet_sufficient'],q
+        assert result_label(r,'evaluation_coupon_result')==message('payment.promotions.evaluation_auto_coupon')
+        assert message('payment.promotions.evaluation_native_reason') in rich(r)
+        assert 'NOT_VALID_FOR_AUTO' not in rich(r)
+        assert evaluation_snapshot()==before
+        # The form's coupon is optional; removal and route changes must
+        # neither persist a code nor reuse a previous route's target/payment.
+        r=tap(r,'eval_form','eval_input_coupon_code');r=run(text='-')
+        for route,offer,base,price,field,value in [('day',7,40,32,'evaluation_added_days',message('payment.promotions.duration_days',value=5)),
+                ('volume',8,60,48,'evaluation_added_volume',message('plan_units.gb_short',value=3))]:
+            r=evaluate_route(r,route,order_id=oid,offer_id=offer)
+            assert set(state()['guide']['request'])=={'customer_id','route','order_id','offer_id'}
+            r=tap(r,'eval_run')
+            q=assert_quote(r,dict(customer_id=1001,route=route,order_id=oid,offer_id=offer),scenario)
+            assert q['ordinary']['base_toman']==base and q['prospective']['final_price_toman']==price,q
+            assert q['prospective']['status']=='conditional' and result_label(r,field)==value,q
+            assert message('payment.promotions.evaluation_result_volume') not in rich(r)
+            assert evaluation_snapshot()==before
+            r=tap(r,'eval_form')
+        # Unlimited renewal must not display zero finite volume. The
+        # price may remain known while the automatic trigger is unobserved.
+        sql("UPDATE server_plans SET volume_bytes=0,price=1000000 WHERE id=7")
+        before=evaluation_snapshot()
+        # A plan edit can change preview sample/target evidence. Re-enter
+        # the current revision instead of evaluating against an old preview.
+        r=tap(r,'eval_back')
+        if 'preview_back' in actions(r):r=tap(r,'preview_back')
+        r=tap(r,'preview')
+        assert message('operational_reports.unlimited_volume') in rich(r),r
+        r=tap(r,'eval_open','eval_input_customer_id');r=run(text='1001')
+        r=evaluate_route(r,'auto_renew',order_id=oid)
+        r=tap(r,'eval_run')
+        q=assert_quote(r,dict(customer_id=1001,route='auto_renew',order_id=oid),scenario)
+        assert q['prospective']['unlimited_volume'] and not q['prospective']['payment']['wallet_sufficient'],q
+        assert result_label(r,'evaluation_result_volume')==message('operational_reports.unlimited_volume')
+        assert result_label(r,'evaluation_payment')==message('payment.promotions.evaluation_payment_unavailable')
+        assert evaluation_snapshot()==before
+        r=tap(r,'eval_back','preview_back')
+        assert evaluation_snapshot()==before
+        sql("UPDATE server_plans SET volume_bytes=2147483648,price=1000 WHERE id=7")
+        # A cross-dimensional grant on a duration add-on cannot be treated
+        # as known without a live entitlement. Display conditional money
+        # separately, without authorizing any write or remote access.
+        r=tap(r,'section_benefits','field_volume','choose_fixed');r=run(text='2')
+        r=tap(r,'home','preview')
+        d=state()['draft']
+        scenario=dict(mode='campaign',terms={k:d[k] for k in ('title','config','type','amount','min','cap','start','end','priority','remaining','limit')})
+        before=evaluation_snapshot()
+        r=tap(r,'eval_open','eval_input_customer_id');r=run(text='1001')
+        r=evaluate_route(r,'day',order_id=oid,offer_id=7)
+        r=tap(r,'eval_run')
+        q=assert_quote(r,dict(customer_id=1001,route='day',order_id=oid,offer_id=7),scenario)
+        assert q['prospective']['final_price_toman'] is None and q['prospective']['conditional_price_toman']==40,q
+        assert 'promotion_cross_addon_native_unavailable' in q['prospective']['conditional_reasons'],q
+        assert message('payment.promotions.evaluation_native_reason') in rich(r)
+        assert result_label(r,'evaluation_price')==message('payment.promotions.evaluation_unknown')
+        assert evaluation_snapshot()==before and state()['draft']==d
+        r=tap(r,'eval_back','preview_back')
+        cb=actions(r)['exit']['callback_data'];run(callback=cb);run(callback=cb)
+        assert evaluation_snapshot()==before
+        cases.append('commercial_native_all_service_routes_conditional_units_and_wallet_readonly')
+
+        # Stale original policy (not just a changed named group) throws
+        # during preview revalidation. The read-only navigation must still
+        # allow return to the editor, never retain a confirm token.
+        r=open_campaign('Evaluation stale source')
+        r=tap(r,'section_benefits','field_money','choose_percent');r=run(text='۱۰')
+        r=tap(r,'home','preview','confirm')
+        sid=int(sql("SELECT id FROM discounts WHERE title='Evaluation stale source'"))
+        r=run(callback=f'promoEdit_campaign_{sid}')
+        r=tap(r,'preview')
+        r=eval_form(r)
+        d=state()['draft'];run_cb=actions(r)['eval_run']['callback_data']
+        sql(f"UPDATE discounts SET title='Evaluation stale source revised' WHERE id={sid}")
+        before=evaluation_snapshot()
+        assert not controls(run(callback=run_cb))
+        r=tap(r,'eval_back')
+        assert 'confirm' not in actions(r) and 'exit' in actions(r) and state()['draft']==d
+        assert 'preview' not in state()
+        assert evaluation_snapshot()==before
+        r=tap(r,'exit')
+        assert evaluation_snapshot()==before
+        # A stale resume preview returns to saved detail rather than turning
+        # into a mutable editor or silently authorizing a different revision.
+        r=run(callback=f'promoView_campaign_{sid}')
+        r=follow(r,'promoState_pause_')
+        r=follow(r,'promoState_enable_')
+        assert state()['resume']
+        r=eval_form(r)
+        sql(f"UPDATE discounts SET title='Evaluation stale resume revised' WHERE id={sid}")
+        before=evaluation_snapshot()
+        r=tap(r,'eval_back')
+        assert not actions(r) and any(b['callback_data'].startswith('promoState_enable_') for b in controls(r)),r
+        assert sql(f"SELECT is_active FROM discounts WHERE id={sid}")=='0'
+        assert evaluation_snapshot()==before
+        cases.append('commercial_native_evaluation_stale_original_returns_without_approval')
 
     return cases
 

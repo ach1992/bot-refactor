@@ -315,11 +315,16 @@ revision-bound native preview. Enter an actual customer and relevant local
 plan/order/offer, quantity or custom units, with an optional payment choice
 and explicit coupon. Ordinary and prospective observations compare the
 existing payable amount, per-item effective units, conditional reward and
-payment-method evidence. Missing live or historical facts remain unknown;
-a conditional price is not a payable promise. Wallet sufficiency and
-additional phone actions are displayed as such. Returning to confirmation
-revalidates the original preview and requires a new preview if its evidence
-changed. Evaluation changes only private conversation navigation, not
+payment-method evidence. Results identify the selected local request and
+distinguish add-on increments from a subscription's total entitlement;
+unlimited renewal volume is not displayed as zero. Coupon outcomes are
+shown without exposing the entered code, and conditional candidates are
+not represented as definite applications. Missing live or historical facts
+remain unknown; a conditional price is not a payable promise. Wallet
+sufficiency and additional phone actions are displayed as such. Returning
+to confirmation revalidates the original preview. A stale preview returns
+to the working editor (or saved detail for a resume approval), invalidates
+the old approval, and requires a fresh preview. Evaluation changes only private conversation navigation, not
 saved drafts, allowance, rule state, service or Wallet balances.
 Wallet gift and recharge rules continue to use their own amount/principal
 and approval workflows; a service quotation is not a simulation of Wallet

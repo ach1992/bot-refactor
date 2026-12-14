@@ -3,6 +3,8 @@
 No production data, provider transport, or new payment/discount implementation."""
 from __future__ import annotations
 import itertools
+import html
+import re
 import hashlib
 import json
 import subprocess
@@ -10,6 +12,7 @@ import time
 from pathlib import Path
 import database_fixture as owned
 from customer_route_driver import write_route_driver
+from catalog_fixture import message
 
 ROOT=Path(__file__).resolve().parents[1]
 DB=owned.NAMES[1]
@@ -192,7 +195,7 @@ def verify_quotes():
     cases=[]
     with owned.owned_database(databases=(DB,)) as (w,env):
         def sql(q): return owned.sql_command(w,env,q,DB).strip()
-        def js(o):return json.dumps(o,separators=(',',':'))
+        def js(o):return json.dumps(o,separators=(',',':'),ensure_ascii=False)
         states=dict(sellState='on',walletState='on',remark='digits',agencyState='on',agencyPlanDiscount='off',
                     plandelkhahState='on',gbPrice=11,dayPrice=21,individualExistence='on',
                     renewAccountState='on',increaseTimeState='on',increaseVolumeState='on',renewAutoState='on',
@@ -238,13 +241,27 @@ def verify_quotes():
         def read(r,**kw):return call('read',request=r,**kw)
         def checksum():return sql("CHECKSUM TABLE users,setting,server_config,server_info,server_categories,server_plans,increase_day,increase_plan,orders_list,pays,discounts,discount_redemptions,discount_allowance_adjustments,service_operations,service_effects,wallet_entries,promotion_admin_drafts,customer_segments,send_list,payment_attempts")
         def request(uid=1001,**kw):return dict(customer_id=uid,route='standard',plan_id=7,**kw)
-        def oracle(r,actor,op,**route_input):
+        def checkout_body(result):
+            payload=next(e[1] for e in reversed(result['events']) if e[0] in ('send','edit') and isinstance(e[1],str) and e[2])
+            # Telegram's text budget is measured after formatting/entity
+            # decoding. Literal operator copy must never become HTML markup.
+            plain=html.unescape(re.sub(r'<[^>]+>','',payload))
+            assert len(plain.encode('utf-16-le'))//2<=4096,(len(plain),payload)
+            return payload,plain
+        def oracle(r,actor,op,public_reward=None,**route_input):
             before=checksum()
             observed=read(r,reader=True)['ordinary']
             assert observed['status']=='qualified',observed
             assert read(r)['ordinary']==observed
             assert checksum()==before
-            run(op,actor=actor,**route_input)
+            rendered=run(op,actor=actor,**route_input)
+            if public_reward is not None:
+                raw,plain=checkout_body(rendered)
+                title,description=public_reward
+                assert title in plain and description in plain,(raw,public_reward)
+                assert html.escape(title,quote=False) in raw and title not in raw,raw
+                assert 'Net debit Cashback' not in plain,plain
+                assert message('wallet_promotion.service_reward_promised',bonus=30) in plain,plain
             pid=int(sql(f"SELECT id FROM pays WHERE user_id={actor} ORDER BY id DESC LIMIT 1").split('\t')[-1])
             real=call('actual',pay=pid,uid=actor,**({'code':r['coupon_code']} if 'coupon_code' in r else {}))
             assert observed['final_price_toman']==real['price'],(observed,real)
@@ -274,10 +291,14 @@ def verify_quotes():
         # The current selected reward is independent of price and uses the
         # original final post-discount debit. Exercise the real selector and
         # a SELECT-only reader, including a transient authoring scenario.
-        reward_config={'routes':['standard','renew','auto_renew'],'stack':True}
+        public_title='پاداش <ویژه> & خانواده'
+        public_description='توضیح <معتبر> & شرایط پاداش'
+        reward_config={'routes':['standard','renew','auto_renew'],'stack':True,
+            'public_title':public_title,'public_description':public_description}
         sql(f"""INSERT INTO discounts(id,hash_id,type,amount,expire_date,expire_count,can_use,rule_mode,title,rule_config,priority,max_discount)
              VALUES (31,'fixture_reward','percent',50,0,-1,-1,'reward','Net debit Cashback','{js(reward_config)}',20,30)""")
-        earned=oracle(request(coupon_code='QUOTE_CODE'),1001,'standard',callback='selectPlan7_1_none')
+        earned=oracle(request(coupon_code='QUOTE_CODE'),1001,'standard',
+            public_reward=(public_title,public_description),callback='selectPlan7_1_none')
         assert earned['final_price_toman']==78 and earned['reward_qualification']=='known_under_stated_terms',earned
         assert earned['reward']['net_debit_basis_toman']==78 and earned['reward']['maximum_reward_toman']==30,earned
         assert earned['reward']['capped_fields']==['reward'] and earned['reward']['credit_status']=='not_earned',earned
@@ -302,7 +323,10 @@ def verify_quotes():
         # No selected method: optional reward is conditional, but the price
         # stays exact. Selection with the actual method must match the
         # Checkout's mutually exclusive choices, without issuing a receipt.
-        method_rule=dict(reward_config,transaction_conditions={'kind':'transaction_method','value':['wallet']})
+        method_title='پاداش <Wallet> & خرید'
+        method_description=('توضیح روش پرداخت <کیف پول> & شرایط 😀 '*150)[:4096]
+        method_rule=dict(reward_config,public_title=method_title,public_description=method_description,
+            transaction_conditions={'kind':'transaction_method','value':['wallet']})
         sql(f"""INSERT INTO discounts(id,hash_id,type,amount,expire_date,expire_count,can_use,rule_mode,title,rule_config,priority)
              VALUES (32,'fixture_method_reward','amount',70,0,-1,-1,'reward','Wallet Cashback','{js(method_rule)}',25)""")
         before=checksum()
@@ -312,7 +336,11 @@ def verify_quotes():
         selected=read(request(payment={'method':'wallet','network':None}),reader=True)['ordinary']
         assert selected['reward']['rule_id']==32 and selected['reward']['maximum_reward_toman']==70,selected
         assert checksum()==before
-        run('standard',actor=1001,callback='selectPlan7_1_none')
+        rendered=run('standard',actor=1001,callback='selectPlan7_1_none')
+        raw,plain=checkout_body(rendered)
+        assert method_title in plain and html.escape(method_title,quote=False) in raw and method_title not in raw,raw
+        assert method_description[:40] in plain and 'Wallet Cashback' not in plain,plain
+        assert message('payment.discounts.method_offer_reward',bonus=70) in plain,plain
         pid=int(sql("SELECT id FROM pays WHERE user_id=1001 ORDER BY id DESC LIMIT 1").split('\t')[-1])
         actual=call('actual',pay=pid,uid=1001)
         assert actual['method_rewards']['wallet:']=={'id':32,'reward':70},actual
@@ -340,7 +368,14 @@ def verify_quotes():
         assert projection['reward'] is None and projection['reward_progress']['verified_count']==0,projection
         assert projection['reward_progress']['next_threshold']==3 and projection['reward_progress']['scope']=='customer',projection
         assert checksum()==before
-        run('standard',actor=1001,callback='selectPlan7_1_none')
+        rendered=run('standard',actor=1001,callback='selectPlan7_1_none')
+        raw,plain=checkout_body(rendered)
+        expected_progress=message('wallet_promotion.progress_verified',
+            scope=message('wallet_promotion.progress_customer'),metric=message('wallet_promotion.progress_buy'),
+            count=0,threshold=3,basis=message('wallet_promotion.progress_count'))
+        assert expected_progress in plain and public_title in plain,plain
+        assert html.escape(public_title,quote=False) in raw and public_title not in raw,raw
+        assert message('wallet_promotion.service_reward_promised',bonus=7) not in plain,plain
         pid=int(sql("SELECT id FROM pays WHERE user_id=1001 ORDER BY id DESC LIMIT 1").split('\t')[-1])
         real=call('actual',pay=pid,uid=1001)
         assert real['reward_progress']==projection['reward_progress'],(real,projection)

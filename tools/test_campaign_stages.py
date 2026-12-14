@@ -2,6 +2,7 @@
 """Campaign stages share the native draft, automation and recipient owners.
 All DB effects are on private socket-only synthetic fixtures; no transport."""
 from rich_presentation_fixture import promotion_section_group
+from catalog_fixture import message
 import argparse
 import json
 import subprocess
@@ -581,7 +582,10 @@ def verify_campaign_stage_routes():
         r=tap(r,'stage_reminder','stage_reminder_0','title');r=run(text='Reminder fixture')
         r=tap(r,'content','content_input');r=run(text='Reminder message')
         r=tap(r,'back','stage_schedule','stage_anchor_start','stage_offset_after','stage_unit_hour')
-        r=run(text='24');r=tap(r,'back','stage_conditions','conditions','add','stage_no_success','stage_ack_0','stage_metric_buy','stage_metrics_confirm','add','campaign_eligible','back','stage_conditions_apply')
+        r=run(text='24');r=tap(r,'stage_grace','stage_unit_hour');r=run(text='2')
+        window=message('payment.campaigns.stage_admission_window')+': '+message('payment.promotions.duration_hours',value=2)
+        assert window in json.dumps(r,ensure_ascii=False),r
+        r=tap(r,'back','stage_conditions','conditions','add','stage_no_success','stage_ack_0','stage_metric_buy','stage_metrics_confirm','add','campaign_eligible','back','stage_conditions_apply')
         assert state()['campaign_stage']['timing']['value']==86400,state()
         r=tap(r,'save','stage_open_0')
         assert 'تأثیر تغییر محتوا' in json.dumps(r,ensure_ascii=False),r
@@ -596,6 +600,7 @@ def verify_campaign_stage_routes():
         failed=run(callback=preview,content_result={'ok':False})
         assert 'confirm' not in actions(failed) and business()==original,failed
         r=run(callback=preview)
+        assert window in json.dumps(r,ensure_ascii=False),r
         assert len([ev for ev in r['events'] if ev[0]=='transport'])==2,r
         assert 'confirm' in actions(r),r
         assert business()==original
