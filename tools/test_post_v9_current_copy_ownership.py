@@ -198,8 +198,8 @@ def finite_dynamic_keys(sources: dict[str, str]) -> set[str]:
     # The preset editor derives callback IDs and catalog labels from the
     # same finite, pure authoring function. Evaluate that actual producer
     # across its supported modes; do not accept arbitrary prefix matches.
-    preset_view=php_function(sources["src/Finance/PromotionGuidedEditor.php"],
-                             "achbotPromoGuideView")
+    preset_view=php_function(sources["src/Finance/PromotionPatternEditor.php"],
+                             "achbotPromoPatternView")
     check("foreach (achbotPromotionPatternPresets($d) as $name=>$preset)" in preset_view and
           "achbotMessage('payment.promotions.pattern_preset_'.$name)" in preset_view,
           "promotion_preset_label_sink_changed")

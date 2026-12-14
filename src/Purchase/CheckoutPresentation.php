@@ -172,7 +172,28 @@ function achbotCheckoutPublishSelector(mysqli $db,array $pay,string $body,string
 
 /** Each visible alternative has an exact total; the original base
  * price is not the payable amount until a method is selected. */
-function achbotServicePaymentOffersText(array $pay,array $available,?string $selected=null,?array $onlyTags=null): string {
+function achbotCheckoutRewardTitle(?string $title): string {
+    if ($title===null||$title==='') return '';
+    // A compact label is presentation only; preserve the full authored
+    // public copy in the optional description. Never truncate the amounts.
+    return mb_strlen($title)>64?mb_substr($title,0,63).'…':$title;
+}
+function achbotCheckoutRewardProgressText(array $progress): string {
+    $metrics=$progress['metrics']??[];$count=number_format($progress['verified_count']);$threshold=number_format($progress['next_threshold']);
+    $label=match(true) {
+        $metrics===['success_buy']=>achbotMessage('wallet_promotion.progress_buy'),
+        $metrics&&array_diff($metrics,['success_manual_renew','success_auto_renew'])===[]=>achbotMessage('wallet_promotion.progress_renew'),
+        $metrics===['success_volume']=>achbotMessage('wallet_promotion.progress_volume'),
+        $metrics===['success_time']=>achbotMessage('wallet_promotion.progress_day'),
+        default=>achbotMessage('wallet_promotion.progress_events')
+    };
+    $scope=$progress['scope']==='subscription'?achbotMessage('wallet_promotion.progress_subscription'):achbotMessage('wallet_promotion.progress_customer');
+    $name=achbotCheckoutRewardTitle($progress['public_title']??null);
+    return achbotMessageHtml('wallet_promotion.progress_verified',['scope'=>$scope,'metric'=>$label,'count'=>$count,'threshold'=>$threshold,
+        'basis'=>$progress['measure']==='streak'?achbotMessage('wallet_promotion.progress_streak'):achbotMessage('wallet_promotion.progress_count')])
+        .($name!==''?' — '.htmlspecialchars($name,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8'):'');
+}
+function achbotServicePaymentOffersText(array $pay,array $available,?string $selected=null,?array $onlyTags=null,?array &$rewardDescriptions=null): string {
     $offers=achbotServicePaymentDraftOffers($pay);
     if ($offers===null) return '';
     $context=json_decode((string)$pay['checkout_draft_context'],true,32,JSON_THROW_ON_ERROR);
@@ -194,8 +215,14 @@ function achbotServicePaymentOffersText(array $pay,array $available,?string $sel
                 $line.=achbotMessageHtml($field==='days'?'payment.discounts.method_offer_days':'payment.discounts.method_offer_volume',
                     ['total'=>achbotUnitLabel($units[$field],$field)]);
             if ($offer['coupon']!==null) $line.=achbotMessage('payment.discounts.method_offer_coupon');
-            if (isset($offer['reward'])) $line.=achbotMessageHtml(($offer['reward']['terms']['config']['reward_delivery']??null)==='per_item'?
-                'wallet_promotion.service_reward_item_method':'payment.discounts.method_offer_reward',['bonus'=>number_format($offer['reward']['reward'])]);
+            if (isset($offer['reward'])) {
+                $c=$offer['reward']['terms']['config'];$name=achbotCheckoutRewardTitle($c['public_title']??null);
+                $line.=achbotMessageHtml(($c['reward_delivery']??null)==='per_item'?
+                    'wallet_promotion.service_reward_item_method':'payment.discounts.method_offer_reward',['bonus'=>number_format($offer['reward']['reward'])]);
+                if ($name!=='') $line.=' ('.htmlspecialchars($name,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8').')';
+                if ($rewardDescriptions!==null&&(!empty($c['public_description'])||($c['public_title']??'')!==$name))
+                    $rewardDescriptions[]=trim(($c['public_title']??$label).': '.($c['public_description']??''));
+            }
             $lines[]=$line;
         }
     }
@@ -225,7 +252,7 @@ function achbotCheckoutBenefitCard(array $view,bool $noMethod,bool $rejectionSho
         $spec[]=achbotMessageHtml('payment.discounts.card_quantity',['count'=>$q['quantity']]);
     [$units,$gifts]=achbotPurchaseCardUnits(achbotPromotionOriginalQuoteUnits($q),$q,true);
     if ($units!=='') $spec[]=$units;
-    $prices=[];$offers=[];
+    $prices=[];$offers=[];$rewardDescriptions=[];
     $base=achbotPromotionBasePrice($ctx,$amount);
     if ($base!==$amount||$methodOffers)
         $prices[]=achbotMessageHtml('purchase.catalogue.detail_base',['price'=>achbotPurchaseCardMoney($base)]);
@@ -252,17 +279,18 @@ function achbotCheckoutBenefitCard(array $view,bool $noMethod,bool $rejectionSho
             number_format($amount/$qty,2).achbotMessage('labels.currency_toman_suffix');
         $prices[]=achbotMessageHtml($exact?'payment.discounts.card_unit_price':'payment.discounts.card_average_price',['amount'=>$unit]);
     }
-    if ($methodOffers) $prices[]=achbotServicePaymentOffersText($pay,$view['payment_networks'],$selected);
+    if ($methodOffers) $prices[]=achbotServicePaymentOffersText($pay,$view['payment_networks'],$selected,null,$rewardDescriptions);
     else $prices[]=achbotMessageHtml('payment.discounts.card_payable',['amount'=>achbotPurchaseCardMoney($amount)]);
     if ($gifts!=='') $offers[]=$gifts;
-    if (isset($ctx['service_reward'])) $offers[]=achbotMessageHtml(($ctx['service_reward']['terms']['config']['reward_delivery']??null)==='per_item'?
-        'wallet_promotion.service_reward_item_promised':'wallet_promotion.service_reward_promised',['bonus'=>number_format($ctx['service_reward']['reward'])]);
-    if (isset($view['reward_progress'])) {
-        $progress=$view['reward_progress'];
-        $offers[]=achbotMessageHtml($progress['scope']==='subscription'?
-            'wallet_promotion.service_reward_progress_subscription':'wallet_promotion.service_reward_progress_customer',[
-                'count'=>number_format($progress['verified_count']),'threshold'=>number_format($progress['next_threshold'])]);
+    if (isset($ctx['service_reward'])) {
+        $c=$ctx['service_reward']['terms']['config'];$name=achbotCheckoutRewardTitle($c['public_title']??null);
+        $line=achbotMessageHtml(($c['reward_delivery']??null)==='per_item'?
+            'wallet_promotion.service_reward_item_promised':'wallet_promotion.service_reward_promised',['bonus'=>number_format($ctx['service_reward']['reward'])]);
+        $offers[]=($name!==''?'<b>'.htmlspecialchars($name,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8')."</b>\n":'').$line;
+        if (!empty($c['public_description'])||($c['public_title']??'')!==$name)
+            $rewardDescriptions[]=trim(($c['public_title']??'').' '.($c['public_description']??''));
     }
+    if (isset($view['reward_progress'])) $offers[]=achbotCheckoutRewardProgressText($view['reward_progress']);
     $msg=achbotPurchaseCardSections([$title,implode("\n",$spec),implode("\n",$offers),implode("\n",$prices)]);
     $prompt=$amount===0?achbotMessage('payment.discounts.card_confirm'):
         ($noMethod?($rejectionShown?achbotMessage('payment.no_available_method'):achbotMessage('payment.discounts.no_monetary_method')):achbotMessage($buy?'payment.discounts.card_purchase_method':'payment.select_method'));
@@ -271,6 +299,7 @@ function achbotCheckoutBenefitCard(array $view,bool $noMethod,bool $rejectionSho
         if ($note!=='') $prompt.="\n\n".$note;
     }
     $description=achbotPurchaseCardDescription([
+        ...$rewardDescriptions,
         $buy?(string)$plan['descr']:'',
         $campaign['terms']['config']['public_description']??'',
         $coupon['terms']['config']['public_description']??'',

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Actual wallet promotion routes and financial settlement, isolated MariaDB."""
 from catalog_fixture import message as catalog_message
-from rich_presentation_fixture import visible_body
+from rich_presentation_fixture import visible_body, promotion_section_group
 import argparse, json, subprocess, time
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -555,6 +555,9 @@ case 'credited_activity_fixture':
                 if b.get('callback_data','').endswith('_'+tail))
         def admin(**kw):return run('promotion_admin',actor=kw.pop('actor',9001),**kw)
         def click(r,tail):
+            group=promotion_section_group(tail)
+            if not any(b.endswith('_'+tail) for b in buttons(r)) and group and any(b.endswith('_'+group) for b in buttons(r)):
+                r=click(r,group)
             cb=next((b for b in buttons(r) if b.endswith('_'+tail)),None)
             assert cb,(tail,r)
             assert len(cb.encode())<=64,cb
@@ -695,7 +698,10 @@ case 'credited_activity_fixture':
         sql("""INSERT INTO customer_segments(title,definition,revision) VALUES ('Wallet recipients','{"kind":"users","ids":[2001]}',REPEAT('c',32))""")
         sid=int(sql("SELECT id FROM customer_segments WHERE title='Wallet recipients'"))
         r=admin(callback='promoEdit_topup_0');r=admin(text='Wallet Topup')
+        assert msg('guide_no_min') not in body(r) and msg('guide_no_cap') not in body(r),r
+        r=click(r,'section_benefits')
         assert msg('guide_no_min') in body(r) and msg('guide_no_cap') in body(r),r
+        r=click(r,'home')
         r=click(r,'section_benefits');r=click(r,'field_money')
         assert msg('guide_unset') in body(r) and msg('guide_no_discount') not in body(r),r
         assert any(b.endswith('_choose_fixed') for b in buttons(r)),r

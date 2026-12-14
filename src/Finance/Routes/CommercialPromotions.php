@@ -81,7 +81,9 @@ function achbotCommercialPreviewSnapshot(mysqli $db,int $actor,int $primary,arra
     } catch (Throwable $error) {$db->rollback();throw $error;}
 }
 function achbotCommercialPreviewView(array $e,array $p,int $page=0,?string $expected=null): array {
+    require_once __DIR__.'/PromotionEvaluation.php';
     $rows=[];
+    if ($p['token']!==null&&achbotPromotionEvaluationSupported($e)) $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.promotions.evaluation_open'),'eval_open');
     if ($p['token']!==null) $rows[]=achbotPromoGuideRow($e,achbotMessage(in_array($e['draft']['mode'],['gift','topup','reward'],true)?
         ($e['draft']['id']===null||!empty($e['resume'])?'payment.promotions.draft_activate':'payment.promotions.draft_apply'):($e['draft']['mode']==='coupon'?
         ($e['draft']['id']===null?'payment.coupons.confirm_create':'payment.coupons.confirm_apply'):
@@ -231,6 +233,8 @@ function achbotCommercialRoute(array $cached,?array $e,bool $callback,string $da
         }
     }
     unset($e['exit_confirm']);
+    require_once __DIR__.'/PromotionEvaluation.php';
+    if (achbotPromotionEvaluationRoute($cached,$e,$callback,$action,$input,$now)) return true;
     if ($callback && $screen==='home' && $action==='save') {
         achbotCommercialExit($cached,$e,true,$now);return true;
     }

@@ -4,6 +4,7 @@
 All actual route source is used against disposable MariaDB. The Telegram
 transport is an in-process recording double; no external network or secrets.
 """
+from rich_presentation_fixture import promotion_section_group
 from catalog_fixture import message as catalog_message
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -252,13 +253,14 @@ def check_shared_commerce_operations(sql, run):
         def buttons(result):
             return [b['callback_data'] for e in result['events'] if e[0] in ('send','edit') and e[2]
                     for row in json.loads(e[2]).get('inline_keyboard',[]) for b in row if 'callback_data' in b]
+        r=run('promotion_admin',actor=actor,callback=next(c for c in buttons(r) if c.endswith('_group_conditions')),update_id=203)
         open_eligibility=next(c for c in buttons(r) if c.endswith('_section_eligibility'))
-        r=run('promotion_admin',actor=actor,callback=open_eligibility,update_id=203)
+        r=run('promotion_admin',actor=actor,callback=open_eligibility,update_id=204)
         assert any(c.endswith('_confirm_selection') for c in buttons(r)),r
         assert not any('field_audience' in c or 'legacy' in c for c in buttons(r))
-        stale=run('promotion_admin',actor=actor,callback=open_eligibility,update_id=204)
+        stale=run('promotion_admin',actor=actor,callback=open_eligibility,update_id=205)
         assert not buttons(stale),stale
-        r=run('promotion_admin',actor=actor,callback=next(c for c in buttons(r) if c.endswith('_return')),update_id=205)
+        r=run('promotion_admin',actor=actor,callback=next(c for c in buttons(r) if c.endswith('_return')),update_id=206)
         capture(f'coupon_{actor}_group_only',r,actor)
         editor(actor,'none')
     assert sql('SELECT * FROM discounts ORDER BY id')==original_discounts
@@ -695,6 +697,9 @@ def main():
             return {b.split('_',2)[2]:b for b in callbacks(result) if b.startswith('promoSC_')}
         def coupon_tap(result,action,actor=9001,**kw):
             actions=promo_actions(result)
+            group=promotion_section_group(action)
+            if action not in actions and group in actions:
+                result=run('promotion_admin',actor=actor,callback=actions[group]);actions=promo_actions(result)
             assert action in actions,(action,actions,result)
             return run('promotion_admin',actor=actor,callback=actions[action],**kw)
         def coupon_amount_open(rule,actor=9001,**kw):

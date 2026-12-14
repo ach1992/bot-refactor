@@ -2,7 +2,7 @@
 """Real current Telegram admin/checkout routes, DB and financial journal.
 No production data, network, or legacy checkout engine."""
 from catalog_fixture import message as catalog_message
-from rich_presentation_fixture import visible_body
+from rich_presentation_fixture import visible_body, promotion_section_group
 from test_current_customer_groups import verify_groups
 from test_current_sales_campaigns import verify_campaigns
 from test_current_commercial_quote import verify_quotes
@@ -585,6 +585,9 @@ def main():
         def admin(**kw):return run('promotion_admin',actor=kw.pop('actor',9001),**kw)
         def next_button(r,suffix):return next(x for x in buttons(r) if x.endswith('_'+suffix))
         def guide(r,tail):
+            group=promotion_section_group(tail)
+            if not any(x.endswith('_'+tail) for x in buttons(r)) and group and any(x.endswith('_'+group) for x in buttons(r)):
+                r=guide(r,group)
             target=next((x for x in buttons(r) if x.startswith(('promoG_','promoSC_')) and x.split('_',2)[2]==tail),None)
             assert target is not None,(tail,buttons(r),r)
             return admin(callback=target)
@@ -625,7 +628,9 @@ def main():
             r=guide_home(r)
             if working().get('commercial_session'):
                 if name in ('title','segments','code'):
-                    return r,next_button(r,{'title':'section_name','segments':'section_eligibility','code':'section_code'}[name])
+                    tail={'title':'section_name','segments':'section_eligibility','code':'section_code'}[name]
+                    if not any(b.endswith('_'+tail) for b in buttons(r)):r=guide(r,promotion_section_group(tail))
+                    return r,next_button(r,tail)
                 section=next(k for k,fields in {
                     'copy':['publictitle','publicdescription'],'benefits':['money','volume','days'],
                     'scope':['routes','servers','categories','plans'],'schedule':['start','end'],
@@ -1096,12 +1101,12 @@ def main():
         c=working()['draft']['config']
         assert c['routes']==['renew','auto_renew'] and c['benefit_pattern']['history']['identity']=='reference',c
         assert c['benefit_pattern']['cadence']=={'kind':'every','interval':3},c
-        r=guide(r,'pattern_edit_0');r=admin(text='3 | 12500')
+        r=guide(guide(r,'pattern_edit_0'),'pattern_compact');r=admin(text='3 | 12500')
         assert working()['draft']['config']['benefit_pattern']['tiers'][0]['effects']['money']=={'type':'amount','amount':12500},working()
         r=guide(r,'pattern_every');r=admin(text='4')
         assert working()['draft']['config']['benefit_pattern']['cadence']['interval']==4,working()
         r=guide_home(guide(r,'return'))
-        r=guide(guide(r,'section_scope'),'field_campaignlink')
+        r=guide(guide(r,'section_link'),'field_campaignlink')
         r=guide(r,'toggle_'+str(linked));r=guide(r,'confirm_selection')
         assert working()['draft']['config']['campaign_id']==linked,working()
         r=guide(r,'field_campaignlink');r=guide(r,'toggle_'+str(linked));r=guide(r,'confirm_selection')
@@ -1118,10 +1123,10 @@ def main():
         r=open_edit('reward');r=admin(text='Persisted renewal preset fixture')
         r=guide(guide(r,'section_benefits'),'field_pattern')
         r=guide(guide(r,'pattern_presets'),'pattern_preset_renew_every')
-        r=guide(r,'pattern_edit_0');r=admin(text='3 | 12500')
+        r=guide(guide(r,'pattern_edit_0'),'pattern_compact');r=admin(text='3 | 12500')
         r=guide(r,'pattern_every');r=admin(text='4')
         r=guide_home(guide(r,'return'))
-        r=guide(guide(r,'section_scope'),'field_campaignlink')
+        r=guide(guide(r,'section_link'),'field_campaignlink')
         r=guide(r,'toggle_'+str(linked));r=guide(r,'confirm_selection')
         r=guide_home(r)
         expected=working()['draft']['config']
@@ -1134,7 +1139,7 @@ def main():
         r=guide(guide(r,'section_benefits'),'field_pattern')
         r=guide(r,'pattern_every');r=admin(text='5')
         r=guide_home(guide(r,'return'))
-        r=guide(guide(r,'section_scope'),'field_campaignlink')
+        r=guide(guide(r,'section_link'),'field_campaignlink')
         r=guide(r,'toggle_'+str(linked));r=guide(r,'confirm_selection')
         r=guide_home(r);r=save(r)
         saved=json.loads(sql(f"SELECT rule_config FROM discounts WHERE id={rid}"))

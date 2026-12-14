@@ -402,7 +402,7 @@ function achbotPromotionEvaluate(mysqli $db,array $rule,int $uid,array $q,array 
                     $leaf=$basis['kind']==='activity'?$basis:$basis['value'];
                     $progress=['rule_id'=>isset($rule['id'])?(int)$rule['id']:null,
                         'verified_count'=>$historyValue,'next_threshold'=>$next,
-                        'measure'=>$leaf['measure'],'scope'=>$basis['kind']==='activity'?'customer':'subscription',
+                        'measure'=>$leaf['measure'],'metrics'=>$leaf['metrics'],'scope'=>$basis['kind']==='activity'?'customer':'subscription',
                         'public_title'=>$config['public_title']??null,'status'=>'observed_conditional'];
                 }
             }

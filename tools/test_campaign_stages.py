@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Campaign stages share the native draft, automation and recipient owners.
 All DB effects are on private socket-only synthetic fixtures; no transport."""
+from rich_presentation_fixture import promotion_section_group
 import argparse
 import json
 import subprocess
@@ -562,6 +563,9 @@ def verify_campaign_stage_routes():
                 for row in json.loads(ev[2]).get('inline_keyboard',[]) for b in row if b.get('callback_data','').startswith(('promoSC_','promoSG_','broadcastW_'))}
         def tap(r,*aa):
             for a in aa:
+                group=promotion_section_group(a)
+                if a not in actions(r) and group in actions(r):
+                    r=run(callback=actions(r)[group])
                 assert a in actions(r),(a,actions(r),r)
                 r=run(callback=actions(r)[a])
             return r

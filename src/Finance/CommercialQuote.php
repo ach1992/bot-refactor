@@ -270,6 +270,16 @@ function achbotCommercialScenario(mysqli $db,array $scenario,int $now): array {
     $draft=array_replace(achbotPromotionAdminDraft($current,$mode,$now),$terms);
     $draft['remaining_changed']=array_key_exists('remaining',$terms);
     $draft['schedule_changed']=array_key_exists('start',$terms)||array_key_exists('end',$terms)||array_key_exists('relative_duration',$terms);
+    if (array_key_exists('prospective_group',$scenario)&&!is_array($scenario['prospective_group']))
+        throw new InvalidArgumentException('commercial_scenario_group');
+    return achbotCommercialScenarioDraft($db,$draft,$current,$at,$scenario['prospective_group']??null,array_key_exists('prospective_group',$scenario));
+}
+
+/** Same validation and quota owner for the native working draft and trusted
+ * scenario contract. Preserve original_remaining and schedule_changed,
+ * rather than reconstructing those from displayed field values. */
+function achbotCommercialScenarioDraft(mysqli $db,array $draft,?array $current,int $at,?array $group=null,bool $hasGroup=false): array {
+    $mode=$draft['mode'];$id=$draft['id'];
     // Use activation-relative schedule at the hypothetical instant, not
     // editor creation time. Other current facts remain observed today.
     $row=achbotPromotionAdminValidationRow($draft,$current,$at);
@@ -284,9 +294,8 @@ function achbotCommercialScenario(mysqli $db,array $scenario,int $now): array {
     achbotPromotionAdminTargets($db,$terms['config'],false);
     $policy=achbotPromotionAudienceDefinition($db,$row,$terms['config'],$at);
     if ($policy===null) throw new DomainException('promotion_group_unavailable');
-    $group=$scenario['prospective_group']??null;
     $groupRevisions=[];
-    if (array_key_exists('prospective_group',$scenario)) {
+    if ($hasGroup) {
         if (!is_array($group)) throw new InvalidArgumentException('commercial_scenario_group');
         achbotAudienceValidate($group,$at);
         $graph=achbotAudienceResolveReferences($db,$group,$at);
@@ -584,11 +593,16 @@ function achbotCommercialQuoteTerms(mysqli $db,array $r,array $u,array $base,arr
  * consistent snapshot. The callback receives only safe result data. */
 function achbotCommercialQuoteVisit(mysqli $db,int $primary,iterable $requests,callable $visit,
     ?array $scenario=null,?array $configuration=null): array {
-    return achbotAudienceConsistent($db,false,static function()use($db,$primary,$requests,$visit,$scenario,$configuration):array {
+    return achbotCommercialQuoteObserve($db,$primary,$requests,$visit,
+        $scenario===null?null:static fn(int $now)=>achbotCommercialScenario($db,$scenario,$now),$configuration);
+}
+function achbotCommercialQuoteObserve(mysqli $db,int $primary,iterable $requests,callable $visit,
+    ?callable $scenarioFactory=null,?array $configuration=null): array {
+    return achbotAudienceConsistent($db,false,static function()use($db,$primary,$requests,$visit,$scenarioFactory,$configuration):array {
         $observed=time();$subjectClock=achbotServiceSubjectClock($db);$states=achbotPayUxCurrentDocument($db,'BOT_STATES',false);
         if ($states===null) throw new RuntimeException('commercial_settings_unavailable');
         achbotDiscountRequireStorage($db);
-        $hypothetical=$scenario===null?null:achbotCommercialScenario($db,$scenario,$observed);
+        $hypothetical=$scenarioFactory===null?null:$scenarioFactory($observed);
         $at=$hypothetical['at']??$observed;
         $rules=achbotPromotionActiveCandidates($db,$at);usort($rules,'achbotPromotionPriorityCompare');
         $rewards=achbotPromotionActiveCandidates($db,$at,'reward');usort($rewards,'achbotPromotionPriorityCompare');
@@ -684,5 +698,25 @@ function achbotCommercialQuoteVisit(mysqli $db,int $primary,iterable $requests,c
 function achbotCommercialQuoteRead(mysqli $db,int $primary,array $request,?array $scenario=null,?array $configuration=null): array {
     $result=null;
     achbotCommercialQuoteVisit($db,$primary,[$request],static function(array $row)use(&$result):void {$result=$row;},$scenario,$configuration);
+    return $result;
+}
+
+
+/** Internal admin-only observation of the exact working draft. The
+ * session and saved draft must still be valid; no new pricing model. */
+function achbotCommercialWorkingQuoteRead(mysqli $db,int $actor,int $primary,array $e,array $request): array {
+    $result=null;
+    achbotCommercialQuoteObserve($db,$primary,[$request],static function(array $row)use(&$result):void {$result=$row;},
+        static function(int $now)use($db,$actor,$primary,$e):array {
+            $d=$e['draft'];
+            if (!in_array($d['mode'],['campaign','coupon','reward'],true)||!empty($d['stage_only']))
+                throw new DomainException('promotion_editor_stale');
+            $p=achbotCommercialPreviewFacts($db,$actor,$primary,$e,$now,false);
+            if ($p['token']===null||!hash_equals($e['preview']['token']??'',$p['token'])||
+                !hash_equals($e['preview']['projection']??'',$p['projection']))
+                throw new DomainException('promotion_preview_stale');
+            $current=$d['id']===null?null:achbotPromotionAdminRule($db,$d['id'],$d['mode']);
+            return achbotCommercialScenarioDraft($db,$d,$current,$now);
+        });
     return $result;
 }

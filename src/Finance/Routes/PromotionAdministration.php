@@ -15,7 +15,7 @@ require_once __DIR__.'/CommercialPromotions.php';
 require_once __DIR__.'/../../Panel/ProviderRuntime.php';
 
 function achbotPromotionHomeView(): array {
-    return [achbotMessage('legacy_buttons.discount_settings'),achbotPromotionKeyboard([
+    return [achbotMessage('legacy_buttons.discount_settings')."\n\n".achbotMessage('payment.promotions.hub_help'),achbotPromotionKeyboard([
         [achbotPromotionButton(achbotMessage('payment.promotions.coupons'),'discount_codes')],
         [achbotPromotionButton(achbotMessage('payment.promotions.campaigns'),'promoList_campaign_0')],
         [achbotPromotionButton(achbotMessage('payment.promotions.wallet_gifts'),'promoList_gift_0')],
@@ -290,13 +290,14 @@ function achbotPromotionReportView(mysqli $db,array $e): array {
     $blocks[]=\AchBot\Presentation\AdminRich\paragraph(achbotPromoReportFilterText($db,$filter,$wallet));
     if ($r['rule_mode']==='reward') {
         $section('execution',['funded','completed','partial_reward_operations'=>'partial','recipient_unique'=>'unique']);
-        $section('financial',['net','reward_credited'=>'bonus','pending_bonus'=>'pending','promised_bonus'=>'promised']);
+        $section('financial',['net','reward_credited'=>'bonus','pending_reward'=>'pending','promised_bonus'=>'promised']);
         $section('evidence',['unknown','audience_unknown']);
         $blocks[]=\AchBot\Presentation\AdminRich\heading(achbotMessage('payment.campaigns.journal'));
         $blocks[]=\AchBot\Presentation\AdminRich\facts(array_map(static fn($k)=>[$label($k),$args[$k]],['held','consumed','released']),'right');
         $blocks[]=\AchBot\Presentation\AdminRich\heading(achbotMessage('payment.promotions.wallet_current_quota'));
         $blocks[]=\AchBot\Presentation\AdminRich\facts(array_map(static fn($k)=>[$label($k),$args[$k]],['remaining','available','user_limit']),'right');
         $blocks[]=\AchBot\Presentation\AdminRich\paragraph(achbotMessage('payment.promotions.reward_policy_help'));
+        $blocks[]=\AchBot\Presentation\AdminRich\paragraph(achbotMessage('payment.campaigns.filter_time_basis'));
     } elseif ($wallet) {
         $section('execution',$gift?['gift_redemptions'=>'consumed']:['paid_count']);
         $section('financial',$gift?['bonus']:['principal','bonus','pending_bonus'=>'pending']);

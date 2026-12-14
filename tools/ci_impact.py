@@ -294,7 +294,7 @@ GROUPS = (
      "current_customer_routes current_promotion_commerce manual_checkout_conversation"),
     ("src/Finance/ApiPayments.php",
      "manual_checkout_conversation"),
-    ("src/Finance/PromotionAdministration.php src/Finance/PromotionDrafts.php src/Finance/PromotionEditor.php src/Finance/PromotionGuidedEditor.php src/Finance/Routes/PromotionAdministration.php",
+    ("src/Finance/PromotionAdministration.php src/Finance/PromotionDrafts.php src/Finance/PromotionEditor.php src/Finance/PromotionGuidedEditor.php src/Finance/PromotionPresentation.php src/Finance/PromotionPatternEditor.php src/Finance/Routes/PromotionAdministration.php src/Finance/Routes/PromotionEvaluation.php src/Finance/Routes/CommercialPromotions.php src/Finance/CommercialQuote.php",
      "current_promotion_commerce current_audience_promotions current_wallet_promotions"),
     # The exact typed audience projection is also used by the phone-policy
     # administrator route. A narrow future projection edit must cover it.

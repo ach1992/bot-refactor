@@ -7,7 +7,7 @@ from pathlib import Path
 import database_fixture as owned
 from customer_route_driver import DRIVER,write_route_driver
 from catalog_fixture import message
-from rich_presentation_fixture import visible_body
+from rich_presentation_fixture import visible_body, promotion_section_group
 
 ROOT=Path(__file__).resolve().parents[1]
 DB=owned.NAMES[1]
@@ -63,6 +63,9 @@ def verify_campaigns():
             return {b['callback_data'].split('_',2)[2]:b for b in controls(r) if b['callback_data'].startswith(('promoSC_','promoSG_'))}
         def tap(r,*aa):
             for a in aa:
+                group=promotion_section_group(a)
+                if a not in actions(r) and group in actions(r):
+                    r=run(callback=actions(r)[group]['callback_data'])
                 assert a in actions(r),(a,list(actions(r)),r)
                 r=run(callback=actions(r)[a]['callback_data'])
             return r
@@ -80,7 +83,7 @@ def verify_campaigns():
         assert message('payment.campaigns.list_empty') not in body(r)
         run(callback='promoList_campaign_0')
         r=open_campaign('Campaign one')
-        assert list(actions(r))==['section_name','section_copy','section_benefits','section_eligibility','section_subject','section_transaction','section_scope','section_schedule','section_limits','section_stages','preview','save','exit'],r
+        assert list(actions(r))==['section_benefits','group_conditions','group_timing','group_advanced','section_stages','preview','save','exit'],r
         assert business()==before
         assert state()['draft']['config']=={'routes':['standard','custom','renew'],'stack':False}
         # The four native settings views must be complete even when no
@@ -463,15 +466,15 @@ def verify_campaigns():
         # A failed duplicate or invalid ceiling cannot mutate the draft.
         r=open_campaign('Tiered campaign fixture')
         before=business()
-        r=tap(r,'section_benefits','field_pattern','pattern_metric_price')
+        r=tap(r,'section_benefits','field_pattern','pattern_metric_price','pattern_compact')
         r=run(text='۵۰۰ | ۵% | ۰ | ۱')
-        r=tap(r,'pattern_add');r=run(text='1000 | 20% 150 | 2 | 0')
+        r=tap(r,'pattern_add','pattern_compact');r=run(text='1000 | 20% 150 | 2 | 0')
         pattern=state()['draft']['config']['benefit_pattern']
         expected=dict(kind='tiers',metric='price',tiers=[
             dict(threshold=500,effects=dict(money=dict(type='percent',amount=5),volume=dict(kind='fixed',value=1))),
             dict(threshold=1000,effects=dict(money=dict(type='percent',amount=20,cap=150),days=dict(kind='fixed',value=2)))])
         assert pattern==expected,(pattern,expected)
-        prompt=tap(r,'pattern_add');r=run(text='1000 | 30% | 0 | 0')
+        prompt=tap(r,'pattern_add','pattern_compact');r=run(text='1000 | 30% | 0 | 0')
         assert state()['draft']['config']['benefit_pattern']==expected,r
         assert message('payment.promotions.pattern_duplicate_threshold') in body(r),r
         # The existing editor keeps the original prompt and token on invalid
@@ -481,7 +484,7 @@ def verify_campaigns():
         assert message('payment.promotions.pattern_maximum_below_tier') in body(r),r
         r=run(text='1500');expected['maximum']=1500
         assert state()['draft']['config']['benefit_pattern']==expected,r
-        r=tap(r,'pattern_edit_0');r=run(text='500 | 10% | 0 | 1')
+        r=tap(r,'pattern_edit_0','pattern_compact');r=run(text='500 | 10% | 0 | 1')
         expected['tiers'][0]['effects']['money']['amount']=10
         assert state()['draft']['config']['benefit_pattern']==expected,r
         r=tap(r,'return','home','preview')
@@ -508,7 +511,7 @@ def verify_campaigns():
         assert 'rich_operator' not in actions(r) and 'rich_value' not in actions(r)
         r=tap(r,'rich_measure','rich_pick_count','rich_metrics','rich_pick_success_buy','rich_done')
         assert 'rich_confirm' in actions(r),r
-        r=tap(r,'rich_confirm')
+        r=tap(r,'rich_confirm','pattern_compact')
         assert 'benefit_pattern' not in state()['draft']['config']
         r=run(text='۱ | ۵% | ۰ | ۰')
         expected=dict(kind='tiers',metric='history',
@@ -531,7 +534,7 @@ def verify_campaigns():
         expected['candidate']=True
         expected['cadence']=dict(kind='every',interval=3)
         assert state()['draft']['config']['benefit_pattern']==expected,r
-        prompt=tap(r,'pattern_cycle');r=run(text='2026-12-01 09:00 | 0d')
+        prompt=tap(r,'pattern_cycle','pattern_compact_cycle');r=run(text='2026-12-01 09:00 | 0d')
         assert state()['draft']['config']['benefit_pattern']==expected,r
         r=run(text='2026-12-01 09:00 | 30d')
         cycle=state()['draft']['config']['benefit_pattern']['cadence']['cycle']
@@ -551,7 +554,7 @@ def verify_campaigns():
         r=run(callback='promoList_reward_0');r=follow(r,'promoEdit_reward_0_')
         r=run(text='Service reward fixture')
         before=business()
-        r=tap(r,'section_benefits','field_pattern','pattern_metric_price')
+        r=tap(r,'section_benefits','field_pattern','pattern_metric_price','pattern_compact')
         r=run(text='1000 | 12% 200')
         pattern=dict(kind='tiers',metric='price',tiers=[dict(threshold=1000,effects=dict(money=dict(type='percent',amount=12,cap=200)))])
         assert state()['draft']['config']['benefit_pattern']==pattern,r
