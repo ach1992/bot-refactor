@@ -118,9 +118,9 @@ function achbotPromotionEditorPreviewLabel(array $d): string {
 }
 function achbotPromotionDurationLabel(int $seconds): string {
     $parts=[];
-    foreach ([86400=>'payment.promotions.duration_days',3600=>'payment.promotions.duration_hours',60=>'payment.promotions.duration_minutes',1=>'payment.promotions.rich_seconds'] as $scale=>$key) {
+    foreach ([86400,3600,60,1] as $scale) {
         $value=intdiv($seconds,$scale);$seconds%=$scale;
-        if ($value>0) $parts[]=achbotMessage($key,['value'=>number_format($value)]);
+        if ($value>0) $parts[]=achbotMessage(match($scale){86400=>'payment.promotions.duration_days',3600=>'payment.promotions.duration_hours',60=>'payment.promotions.duration_minutes',default=>'payment.promotions.rich_seconds'},['value'=>number_format($value)]);
     }
-    return $parts?implode('، ',$parts):achbotMessage('payment.promotions.rich_seconds',['value'=>'0']);
+    return $parts?implode(achbotMessage('payment.promotions.guide_separator'),$parts):achbotMessage('payment.promotions.rich_seconds',['value'=>'0']);
 }

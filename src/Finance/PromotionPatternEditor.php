@@ -225,7 +225,7 @@ function achbotPromoPatternAction(array &$e,string $action,int $now): ?bool {
             $changes=[achbotMessage('payment.promotions.pattern_preset_applied')];
             if (($before['config']['routes']??null)!==($d['config']['routes']??null)) {
                 $labels=achbotPromoGuideRoutes();
-                $changes[]=achbotMessage('payment.promotions.routes').': '.implode('، ',array_map(static fn($r)=>$labels[$r],$d['config']['routes']));
+                $changes[]=achbotMessage('payment.promotions.routes').': '.implode(achbotMessage('payment.promotions.guide_separator'),array_map(static fn($r)=>$labels[$r],$d['config']['routes']));
             }
             if (($before['config']['subject_conditions']??null)!==($d['config']['subject_conditions']??null))
                 $changes[]=achbotMessage('payment.promotions.commercial_subject').': '.achbotPromoGuideNodeLabel($d['config']['subject_conditions']);
