@@ -155,8 +155,8 @@ function achbotPromoPatternInputView(array $e): array {
         } elseif (in_array($n['choice'],['pattern_every','pattern_cycle'],true)) $title=achbotMessage($n['choice']==='pattern_every'?'payment.promotions.pattern_every_input':'payment.promotions.pattern_cycle_input');
     elseif ($choice==='pattern_effect_value') {
         $title=achbotPromoPatternFormFields($d['mode'])[$n['effect_field']]."\n".achbotMessage(match($n['effect_type']){
-            'fixed'=>'payment.promotions.pattern_fixed_prompt','percent'=>'payment.promotions.pattern_percent_prompt','multiplier'=>'payment.promotions.pattern_multiplier_prompt'});
-    } elseif ($choice==='pattern_effect_cap') $title=achbotMessage('payment.promotions.pattern_cap_prompt');
+            'fixed'=>$n['effect_field']==='money'?'payment.promotions.pattern_money_fixed_prompt':'payment.promotions.pattern_fixed_prompt','percent'=>'payment.promotions.pattern_percent_prompt','multiplier'=>'payment.promotions.pattern_multiplier_prompt'});
+    } elseif ($choice==='pattern_effect_cap') $title=achbotPromoPatternFormFields($d['mode'])[$n['effect_field']]."\n".achbotMessage($n['effect_field']==='money'?'payment.promotions.pattern_money_cap_prompt':'payment.promotions.pattern_cap_prompt');
     elseif ($choice==='pattern_cycle_anchor') $title=achbotMessage('payment.promotions.guide_date_input');
     elseif ($choice==='pattern_cycle_duration') $title=achbotMessage('payment.promotions.pattern_duration_prompt',['unit'=>achbotMessage($n['cycle_unit']==='d'?'payment.promotions.guide_duration_days':'payment.promotions.guide_hours')]);
     else throw new DomainException('promotion_editor_stale');

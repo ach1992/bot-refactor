@@ -34,6 +34,10 @@ def verify_campaigns():
         $facts[]=achbotAudienceMatchFact($connection,$id,$policy['definition'],$now);
     }
     $events[]=['probe',$facts];break;
+
+case 'commercial_quote_probe':
+    require_once $root.'/src/Finance/CommercialQuote.php';
+    $events[]=['quote',achbotCommercialQuoteRead($connection,$admin,$spec['request'],$spec['scenario']??null,[])];break;
 """
         write_route_driver(driver,DRIVER.replace("case 'promotion_report':",probe+"case 'promotion_report':"))
         updates=itertools.count(970000)
@@ -474,6 +478,29 @@ def verify_campaigns():
             dict(threshold=500,effects=dict(money=dict(type='percent',amount=5),volume=dict(kind='fixed',value=1))),
             dict(threshold=1000,effects=dict(money=dict(type='percent',amount=20,cap=150),days=dict(kind='fixed',value=2)))])
         assert pattern==expected,(pattern,expected)
+        # Re-enter through the guided form, not the compact parser.
+        # Staging the new row must not change the draft or persistent rules.
+        r=tap(r,'pattern_edit_1','pattern_effect_money','pattern_type_percent');r=run(text='۲۰')
+        r=tap(r,'pattern_effect_money','pattern_effect_cap');r=run(text='۱۵۰')
+        assert state()['draft']['config']['benefit_pattern']==expected and business()==before
+        r=tap(r,'pattern_save_row')
+        assert state()['draft']['config']['benefit_pattern']==expected,r
+        r=tap(r,'pattern_add','pattern_threshold');r=run(text='۱۲۵۰')
+        r=tap(r,'pattern_effect_money','pattern_type_fixed');r=run(text='۱۰۰')
+        r=tap(r,'pattern_effect_volume','pattern_type_fixed');r=run(text='۲')
+        stale=actions(r)['pattern_save_row']['callback_data']
+        assert state()['draft']['config']['benefit_pattern']==expected and business()==before
+        r=tap(r,'pattern_back')
+        assert state()['draft']['config']['benefit_pattern']==expected
+        assert not controls(run(callback=stale))
+        r=tap(r,'pattern_add','pattern_threshold');r=run(text='۱۲۵۰')
+        r=tap(r,'pattern_effect_money','pattern_type_fixed');r=run(text='۱۰۰')
+        r=tap(r,'pattern_effect_volume','pattern_type_fixed');r=run(text='۲')
+        r=tap(r,'pattern_save_row')
+        assert state()['draft']['config']['benefit_pattern']['tiers'][-1]==dict(threshold=1250,effects=dict(money=dict(type='amount',amount=100),volume=dict(kind='fixed',value=2)))
+        r=tap(r,'pattern_remove_2')
+        assert state()['draft']['config']['benefit_pattern']==expected and business()==before
+        cases.append('campaign_guided_tier_threshold_effect_cap_cancel_remove_exact_parity')
         prompt=tap(r,'pattern_add','pattern_compact');r=run(text='1000 | 30% | 0 | 0')
         assert state()['draft']['config']['benefit_pattern']==expected,r
         assert message('payment.promotions.pattern_duplicate_threshold') in body(r),r
@@ -540,6 +567,16 @@ def verify_campaigns():
         cycle=state()['draft']['config']['benefit_pattern']['cadence']['cycle']
         assert cycle['seconds']==30*86400 and cycle['anchor']>0,cycle
         expected['cadence']['cycle']=cycle
+        r=tap(r,'pattern_cycle','pattern_cycle_anchor');r=run(text='2026-12-01 09:00')
+        r=tap(r,'pattern_cycle_days');r=run(text='۳۰')
+        assert state()['draft']['config']['benefit_pattern']==expected
+        r=tap(r,'pattern_save_cycle')
+        assert state()['draft']['config']['benefit_pattern']==expected
+        r=tap(r,'pattern_cycle','pattern_cycle_hours');r=run(text='۲')
+        assert state()['draft']['config']['benefit_pattern']==expected
+        r=tap(r,'pattern_back')
+        assert state()['draft']['config']['benefit_pattern']==expected
+        cases.append('campaign_guided_cycle_anchor_duration_cancel_exact_parity')
         r=tap(r,'pattern_milestones')
         expected['cadence']=dict(kind='milestones',cycle=cycle)
         assert state()['draft']['config']['benefit_pattern']==expected,r
@@ -575,6 +612,109 @@ def verify_campaigns():
         assert message('admin_rich.promised_bonus') in rich(r),rich(r)
         cases.append('reward_native_tier_editor_activation_and_empty_report')
 
+
+
+        # Optional Native preview evaluation uses the actual working draft and
+        # shared read contract. Only this disposable fixture's rules are paused.
+        sql("UPDATE discounts SET is_active=0; UPDATE server_plans SET price=1000 WHERE id=7")
+        def evaluation_snapshot():
+            return sql("CHECKSUM TABLE customer_segments,promotion_admin_drafts,discounts,pays,wallet_entries,discount_redemptions,discount_allowance_adjustments,service_operations,service_effects,orders_list,send_list,payment_attempts")
+        def result_facts(r):
+            payload=rich_payload(r)
+            visible_body(payload)
+            tables=[b for b in payload['blocks'] if b['type']=='table']
+            assert len(tables)==2,payload
+            return [{row[1]['text']:row[0]['text'] for row in t['cells'][1:]} for t in tables]
+        def eval_form(r):
+            r=tap(r,'eval_open','eval_input_customer_id');r=run(text='۱۰۰۱')
+            r=tap(r,'eval_routes','eval_route_standard','eval_input_plan_id');r=run(text='7')
+            return r
+        def assert_quote(r,request,scenario):
+            expected=run('commercial_quote_probe',request=request,scenario=scenario)['events'][0][1]
+            tables=result_facts(r)
+            for table,key in zip(tables,('ordinary','prospective')):
+                q=expected[key]
+                if 'base_toman' in q:
+                    for field,label in [('base_toman','evaluation_base'),('final_price_toman','evaluation_price'),('conditional_price_toman','evaluation_conditional_price')]:
+                        if field=='conditional_price_toman' and q[field] is None:continue
+                        value=message('payment.promotions.evaluation_unknown') if q[field] is None else f"{q[field]:,}"+message('labels.currency_toman_suffix')
+                        assert table[message('payment.promotions.'+label)]==value,(key,field,q,table)
+                    if q['reward_qualification']=='known_under_stated_terms':
+                        value=f"{q['reward']['maximum_reward_toman']:,}"+message('labels.currency_toman_suffix')
+                        assert table[message('payment.promotions.evaluation_reward')]==value,(key,q,table)
+                else:
+                    assert message('payment.promotions.evaluation_reason') in table,(q,table)
+            return expected
+        r=open_campaign('Evaluation campaign')
+        r=tap(r,'section_benefits','field_money','choose_percent');r=run(text='۲۰')
+        r=tap(r,'home','preview')
+        original=state();before=evaluation_snapshot()
+        request=dict(customer_id=1001,route='standard',plan_id=7,quantity=1)
+        d=original['draft']
+        scenario=dict(mode='campaign',terms={k:d[k] for k in ('title','config','type','amount','min','cap','start','end','priority','remaining','limit')})
+        old_confirm=actions(r)['confirm']['callback_data']
+        r=eval_form(r)
+        assert not controls(run(callback=old_confirm))
+        assert not controls(run(actor=1001,callback=actions(r)['eval_run']['callback_data']))
+        r=tap(r,'eval_run')
+        q=assert_quote(r,request,scenario)
+        assert q['ordinary']['final_price_toman']==1000 and q['prospective']['final_price_toman']==800,q
+        assert state()['draft']==original['draft'] and state()['preview']==original['preview'] and evaluation_snapshot()==before
+        r=tap(r,'eval_form','eval_payment')
+        wallet=next(b['callback_data'] for b in controls(r) if b['text']==message('legacy_buttons.pay_with_wallet'))
+        r=run(callback=wallet);r=tap(r,'eval_run')
+        q=assert_quote(r,dict(request,payment=dict(method='wallet',network=None)),scenario)
+        assert q['prospective']['payment']['selected_availability']=='available',q
+        assert message('legacy_buttons.pay_with_wallet') in rich(r)
+        assert evaluation_snapshot()==before
+        r=tap(r,'eval_form','eval_input_plan_id');r=run(text='2147483647');r=tap(r,'eval_run')
+        q=assert_quote(r,dict(request,plan_id=2147483647,payment=dict(method='wallet',network=None)),scenario)
+        assert q['prospective']['status'] in ('unavailable','ineligible'),q
+        assert evaluation_snapshot()==before
+        r=tap(r,'eval_back')
+        assert 'confirm' in actions(r) and state()['preview']==original['preview']
+        r=tap(r,'preview_back')
+        r=tap(r,'section_eligibility','toggle_1','confirm_selection','preview')
+        r=eval_form(r);old_run=actions(r)['eval_run']['callback_data']
+        sql("UPDATE customer_segments SET revision=REPEAT('9',32) WHERE id=1")
+        stale_before=evaluation_snapshot()
+        assert not controls(run(callback=old_run))
+        assert evaluation_snapshot()==stale_before
+        r=tap(r,'eval_back')
+        assert 'confirm' not in actions(r) and 'preview' in actions(r)
+        r=tap(r,'preview')
+        assert 'confirm' in actions(r)
+        r=tap(r,'preview_back')
+        cb=actions(r)['exit']['callback_data'];run(callback=cb);run(callback=cb)
+        assert evaluation_snapshot()==stale_before
+        cases.append('commercial_native_evaluation_current_proposed_selected_stale_authorization_readonly')
+
+        for mode,title in [('coupon','Evaluation_Coupon'),('reward','Evaluation reward')]:
+            if mode=='coupon':r=run(callback='promoEdit_coupon_0')
+            else:
+                r=run(callback='promoList_reward_0');r=follow(r,'promoEdit_reward_0_')
+            r=run(text=title)
+            r=tap(r,'section_benefits','field_money','choose_percent');r=run(text='۱۰')
+            r=tap(r,'home','preview')
+            original=state();d=original['draft'];before=evaluation_snapshot()
+            terms={k:d[k] for k in ('title','config','type','amount','min','cap','start','end','priority','remaining','limit')}
+            req=dict(request)
+            if mode=='coupon':
+                terms['code']=d['code'];req['coupon_code']=d['code']
+            r=eval_form(r);r=tap(r,'eval_run')
+            q=assert_quote(r,req,dict(mode=mode,terms=terms))
+            assert q['prospective']['offer_outcome']['status']=='applied',q
+            if mode=='reward':
+                assert q['prospective']['reward']['maximum_reward_toman']==100
+                assert q['prospective']['reward']['credit_status']=='not_earned'
+            else:assert q['prospective']['final_price_toman']==900
+            assert evaluation_snapshot()==before and state()['draft']==d
+            r=tap(r,'eval_back')
+            assert 'confirm' in actions(r)
+            r=tap(r,'preview_back')
+            cb=actions(r)['exit']['callback_data'];run(callback=cb);run(callback=cb)
+            assert evaluation_snapshot()==before
+        cases.append('commercial_native_coupon_reward_evaluation_readonly')
 
     return cases
 

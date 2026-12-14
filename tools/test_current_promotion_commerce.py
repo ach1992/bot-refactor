@@ -810,7 +810,14 @@ def main():
             value=body(r)
             return visible_body(value) if isinstance(value,dict) else html.unescape(re.sub(r'<[^>]*>','',value))
         r=open_edit('campaign')
-        assert catalog_message('payment.promotions.guide_no_gift') in visible(r) and catalog_message('payment.promotions.guide_no_expiry') in visible(r) and 'تنظیم نشده' in visible(r),r
+        # Compact overview shows the missing benefit and end date; the
+        # full optional terms are deliberately owned by their settings.
+        assert catalog_message('payment.promotions.benefit_missing') in visible(r) and catalog_message('payment.promotions.guide_no_expiry') in visible(r),r
+        r=guide(r,'section_benefits')
+        assert catalog_message('payment.promotions.guide_no_gift') in visible(r),r
+        r=guide_home(r);r=guide(r,'section_copy')
+        assert visible(r).count(catalog_message('payment.campaigns.copy_unset'))==2,r
+        r=guide_home(r)
         long=('توضیحات <ویژه> & بستهٔ اینترنت پاییزی. '*200)[:4096]
         r=field(r,'publicdescription',long)
         r,target=guide_open(r,'publicdescription');r=admin(callback=target)

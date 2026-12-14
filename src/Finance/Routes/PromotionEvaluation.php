@@ -2,6 +2,7 @@
 declare(strict_types=1);
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
 require_once __DIR__.'/../CommercialQuote.php';
+require_once __DIR__.'/../../Purchase/CheckoutPresentation.php';
 use AchBot\Presentation\AdminRich as Rich;
 
 /** The evaluation form is an optional inspection of the current
@@ -63,7 +64,19 @@ function achbotPromotionEvaluationReason(?string $reason): string {
         'higher_priority_reward','higher_priority_campaign'=>'payment.promotions.evaluation_displaced',
         'coupon_not_explicitly_entered'=>'payment.promotions.evaluation_not_requested',
         'eligible'=>'payment.promotions.evaluation_applied',
-        'discount_not_found'=>'payment.promotions.evaluation_availability_reason',
+        'discount_not_found','service_plan_unavailable','checkout_view_target_unavailable','checkout_managed_service_unavailable',
+        'checkout_order_changed','checkout_addon_changed','service_auto_ineligible'=>'payment.promotions.evaluation_availability_reason',
+        'checkout_owner_unavailable','checkout_sales_disabled','checkout_custom_unavailable'=>'payment.promotions.evaluation_service_reason',
+        'prospective_policy_not_activated'=>'payment.promotions.evaluation_prospective_reason',
+        'new_rule_after_existing_equal_priority_assumption'=>'payment.promotions.evaluation_priority_reason',
+        'automatic_renewal_cycle_and_threshold_unobserved','addon_current_native_entitlement_unobserved','addon_current_native_scope_unobserved'=>'payment.promotions.evaluation_native_reason',
+        'discount_no_monetary_method'=>'payment.promotions.evaluation_payment_unavailable',
+        'discount_payment_method_unknown'=>'payment.promotions.evaluation_payment_unknown',
+        'reward_net_debit_conditional'=>'payment.promotions.evaluation_net_reason',
+        'promotion_commercial_condition_unknown','commercial_quote_conditional'=>'payment.promotions.evaluation_condition_unknown',
+        'promotion_audience_unknown'=>'payment.promotions.evaluation_audience_unknown',
+        'promotion_subject_quota_unknown','promotion_benefit_history_unknown'=>'payment.promotions.evaluation_history_unknown',
+        'current_local_quote','applied'=>'payment.promotions.evaluation_applied',
         default=>'payment.promotions.evaluation_unknown'
     });
 }
@@ -79,23 +92,47 @@ function achbotPromotionEvaluationFacts(array $q): array {
             $f[]=[achbotMessage('payment.promotions.evaluation_conditional_price'),achbotPromotionEvaluationMoney($q['conditional_price_toman'])];
         foreach (['days'=>'duration_seconds','volume'=>'volume_bytes'] as $field=>$key) {
             $u=$q['units'][$key]['effective_per_item'];
-            $label=achbotMessage($field==='days'?'payment.promotions.evaluation_days':'payment.promotions.evaluation_volume');
-            $value=$field==='days'?achbotPromotionDurationLabel($u):achbotUnitLabel(achbotUnitEncode($u,$field),$field,true,true);
+            $label=achbotMessage($field==='days'?'payment.promotions.evaluation_result_days':'payment.promotions.evaluation_result_volume');
+            $value=$field==='days'?achbotPromotionDurationLabel($u):
+                (!empty($q['unlimited_volume'])?achbotMessage('operational_reports.unlimited_volume'):
+                    achbotUnitLabel(achbotUnitEncode($u,$field),$field,true,true));
             if (($q['units_qualification']??null)==='conditional') $value=achbotMessage('payment.promotions.evaluation_conditional').' — '.$value;
             $f[]=[$label,$value];
         }
         $reward=$q['reward_qualification']??null;
         $f[]=[achbotMessage('payment.promotions.evaluation_reward'),achbotPromotionEvaluationMoney(match($reward){
             'none'=>0,'known_under_stated_terms'=>$q['reward']['maximum_reward_toman'],default=>null})];
-        if (isset($q['reward_progress'])) {
-            $p=$q['reward_progress'];
-            $f[]=[achbotMessage('payment.promotions.evaluation_progress'),number_format($p['verified_count']).' / '.number_format($p['next_threshold'])];
-        }
-        $f[]=[achbotMessage('payment.promotions.evaluation_payment'),achbotMessage(match($q['payment']['selected_availability']??$q['payment']['availability']??null){
-            'available','wallet_only'=>'payment.promotions.evaluation_payment_available',
+        if (isset($q['reward_progress']))
+            $f[]=[achbotMessage('payment.promotions.evaluation_progress'),achbotCheckoutRewardProgressText($q['reward_progress'],false)];
+        $payment=$q['payment'];
+        $availability=$payment['selected_availability']??$payment['availability']??null;
+        if ($availability==='wallet_only')
+            $availability=($q['final_price_toman']??$q['conditional_price_toman'])===0?'not_required':
+                (($payment['wallet_sufficient']??false)?'available':'unavailable');
+        $paymentLabel=achbotMessage(match($availability){
+            'available'=>'payment.promotions.evaluation_payment_available',
             'not_required'=>'payment.promotions.evaluation_payment_free',
             'unavailable'=>'payment.promotions.evaluation_payment_unavailable',
-            default=>'payment.promotions.evaluation_unknown'})];
+            default=>'payment.promotions.evaluation_unknown'});
+        // Availability at a hypothetical price is not guaranteed availability.
+        if (($payment['price_qualification']??null)==='conditional')
+            $paymentLabel=achbotMessage('payment.promotions.evaluation_conditional').' — '.$paymentLabel;
+        $f[]=[achbotMessage('payment.promotions.evaluation_payment'),$paymentLabel];
+        $methods=[];
+        foreach (achbotCheckoutMenuMethods() as $method=>$def) {
+            if (isset($payment['selected'])&&$payment['selected']['method']!==$method) continue;
+            if (!isset($payment['selected'])&&!in_array($method,$payment['methods']??[],true)) continue;
+            foreach ($def['choices'] as $choice) {
+                $network=$choice['network'];
+                if (isset($payment['selected'])&&$payment['selected']['network']!==$network) continue;
+                if (!isset($payment['selected'])&&$network!==null&&!in_array($network,$payment['networks'][$method]??[],true)) continue;
+                $methods[]=($choice['label'])().(!empty($payment['phone_needed'][$method])?' — '.achbotMessage('payment.promotions.evaluation_phone_needed'):'');
+            }
+        }
+        if ($methods&&$availability!=='not_required')
+            $f[]=[achbotMessage('payment.promotions.evaluation_payment_methods'),implode(achbotMessage('payment.promotions.guide_separator'),$methods)];
+        if (!empty($q['conditional_reasons']))
+            $f[]=[achbotMessage('payment.promotions.evaluation_reason'),implode("\n",array_unique(array_map('achbotPromotionEvaluationReason',$q['conditional_reasons'])))];
     } else $f[]=[achbotMessage('payment.promotions.evaluation_reason'),achbotPromotionEvaluationReason($q['reason']??null)];
     return $f;
 }
@@ -131,6 +168,12 @@ function achbotPromotionEvaluationView(array $e,?array $result=null): array {
         if ($outcome!==null) {
             $blocks[]=Rich\heading(achbotMessage('payment.promotions.evaluation_outcome'));
             $blocks[]=Rich\paragraph(achbotPromotionEvaluationStatus($outcome['status']).' — '.achbotPromotionEvaluationReason($outcome['reason']));
+            if (!empty($outcome['capped_fields'])) {
+                $labels=array_map(static fn(string $field):string=>achbotMessage(match($field){
+                    'price'=>'payment.promotions.money','days'=>'payment.promotions.days','volume'=>'payment.promotions.volume',
+                    'reward'=>'payment.promotions.reward_amount'}),$outcome['capped_fields']);
+                $blocks[]=Rich\paragraph(achbotMessage('payment.promotions.evaluation_capped',['fields'=>implode(achbotMessage('payment.promotions.guide_separator'),$labels)]));
+            }
         }
         $add(achbotMessage('payment.promotions.evaluation_again'),'eval_form');
         $add(achbotMessage('payment.customer_groups.back'),'eval_back');
@@ -217,7 +260,7 @@ function achbotPromotionEvaluationRoute(array $cached,array $e,bool $callback,st
             } elseif ($screen==='eval_form'&&$action==='eval_run'&&achbotPromotionEvaluationReady($r)) {
                 $request=$r;
                 if ($e['draft']['mode']==='coupon') $request['coupon_code']=$e['draft']['code'];
-                $result=achbotCommercialWorkingQuoteRead($connection,(int)$from_id,(int)$admin,$e,$request);
+                $result=achbotCommercialWorkingQuoteRead($connection,(int)$from_id,(int)$admin,$e,$request,$GLOBALS);
                 $n['screen']='eval_result';
             } else throw new DomainException('promotion_editor_stale');
         } else throw new DomainException('promotion_editor_stale');

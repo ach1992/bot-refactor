@@ -178,7 +178,7 @@ function achbotCheckoutRewardTitle(?string $title): string {
     // public copy in the optional description. Never truncate the amounts.
     return mb_strlen($title)>64?mb_substr($title,0,63).'…':$title;
 }
-function achbotCheckoutRewardProgressText(array $progress): string {
+function achbotCheckoutRewardProgressText(array $progress,bool $html=true): string {
     $metrics=$progress['metrics']??[];$count=number_format($progress['verified_count']);$threshold=number_format($progress['next_threshold']);
     $label=match(true) {
         $metrics===['success_buy']=>achbotMessage('wallet_promotion.progress_buy'),
@@ -189,9 +189,10 @@ function achbotCheckoutRewardProgressText(array $progress): string {
     };
     $scope=$progress['scope']==='subscription'?achbotMessage('wallet_promotion.progress_subscription'):achbotMessage('wallet_promotion.progress_customer');
     $name=achbotCheckoutRewardTitle($progress['public_title']??null);
-    return achbotMessageHtml('wallet_promotion.progress_verified',['scope'=>$scope,'metric'=>$label,'count'=>$count,'threshold'=>$threshold,
+    $text=achbotMessage('wallet_promotion.progress_verified',['scope'=>$scope,'metric'=>$label,'count'=>$count,'threshold'=>$threshold,
         'basis'=>$progress['measure']==='streak'?achbotMessage('wallet_promotion.progress_streak'):achbotMessage('wallet_promotion.progress_count')])
-        .($name!==''?' — '.htmlspecialchars($name,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8'):'');
+        .($name!==''?' — '.$name:'');
+    return $html?htmlspecialchars($text,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8'):$text;
 }
 function achbotServicePaymentOffersText(array $pay,array $available,?string $selected=null,?array $onlyTags=null,?array &$rewardDescriptions=null): string {
     $offers=achbotServicePaymentDraftOffers($pay);

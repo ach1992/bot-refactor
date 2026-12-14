@@ -704,7 +704,7 @@ function achbotCommercialQuoteRead(mysqli $db,int $primary,array $request,?array
 
 /** Internal admin-only observation of the exact working draft. The
  * session and saved draft must still be valid; no new pricing model. */
-function achbotCommercialWorkingQuoteRead(mysqli $db,int $actor,int $primary,array $e,array $request): array {
+function achbotCommercialWorkingQuoteRead(mysqli $db,int $actor,int $primary,array $e,array $request,?array $configuration=null): array {
     $result=null;
     achbotCommercialQuoteObserve($db,$primary,[$request],static function(array $row)use(&$result):void {$result=$row;},
         static function(int $now)use($db,$actor,$primary,$e):array {
@@ -717,6 +717,6 @@ function achbotCommercialWorkingQuoteRead(mysqli $db,int $actor,int $primary,arr
                 throw new DomainException('promotion_preview_stale');
             $current=$d['id']===null?null:achbotPromotionAdminRule($db,$d['id'],$d['mode']);
             return achbotCommercialScenarioDraft($db,$d,$current,$now);
-        });
+        },$configuration);
     return $result;
 }

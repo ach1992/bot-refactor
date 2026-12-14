@@ -3,11 +3,18 @@
 The current source extends the existing discount and Wallet-first contracts
 ([product specification](PROJECT-SPEC.md), #252 and #236). Use the
 administrative hub «فروش و بازاریابی» with coupons, campaigns, customer groups, advertising,
-reports and saved drafts. Campaign, coupon, Wallet gift, recharge bonus and customer-group editors share the explicit-save working-draft
+reports and saved drafts. Campaign, coupon, Wallet gift, recharge bonus, service-success reward and customer-group editors share the explicit-save working-draft
 foundation: private working state is separate from the durable snapshot.
 Only explicit save or final confirmation writes a draft. Back from a dirty
 editor requires confirmation; resuming a saved draft does not replace its
-stored revision until save or apply. Other promotion modes retain their existing interaction. All modes use the same actor-bound draft owner.
+stored revision until save or apply. All modes use the same actor-bound draft owner.
+The compact commercial editor shows the effective benefit, conditions,
+schedule and primary actions first. Conditions, timing/allowances and
+advanced settings are grouped; all previously supported fields remain
+reachable. Unset subject/transaction conditions do not impose an additional
+predicate, and a descriptive campaign association is not eligibility.
+The complete approval projection retains authored terms, including large
+literal copy and referenced groups, with the existing Rich paging owner.
 See [commercial promotion upgrade reconciliation](SALES-CAMPAIGN-UPGRADE.md) for the
 manual transition of retired eligibility and coupon scope before upgrade.
 Preview captures the proposed definition and referenced group revisions;
@@ -301,6 +308,22 @@ ordinary service. No new global renewal threshold or mandatory payment
 is introduced.
 
 ## Native read-only commercial quote and offer simulation
+
+The optional scenario action in «ارزیابی، پیش‌نمایش و اجرا» is available
+for service campaigns, coupons and service-success rewards from their
+revision-bound native preview. Enter an actual customer and relevant local
+plan/order/offer, quantity or custom units, with an optional payment choice
+and explicit coupon. Ordinary and prospective observations compare the
+existing payable amount, per-item effective units, conditional reward and
+payment-method evidence. Missing live or historical facts remain unknown;
+a conditional price is not a payable promise. Wallet sufficiency and
+additional phone actions are displayed as such. Returning to confirmation
+revalidates the original preview and requires a new preview if its evidence
+changed. Evaluation changes only private conversation navigation, not
+saved drafts, allowance, rule state, service or Wallet balances.
+Wallet gift and recharge rules continue to use their own amount/principal
+and approval workflows; a service quotation is not a simulation of Wallet
+credit.
 
 The trusted application adapter can import
 `src/Finance/CommercialQuote.php`. It exposes the following PHP read
@@ -1173,6 +1196,18 @@ attempts remain eligible without blocking later claims or being permanently
 starved by new ones. This timestamp is not financial evidence, a retry delay
 or a new eligibility condition.
 
+The shared benefit editor supports guided threshold, fixed/percentage
+(or unit multiplier), cap and cycle-date/duration inputs with explicit
+row/cycle confirmation, cancel and removal. The advanced compact input
+uses the same typed row/cycle validation. A configured tier program owns
+the effective benefit; changing a row or its ceiling is not a second
+grant, and clearing the program restores the existing simple-term view.
+The highest eligible tier, the final threshold and its separate monetary
+cap remain distinct. Explicit cycle changes have the existing cycle
+identity semantics; ordinary rule edits do not reset earned history.
+Customer reward copy uses the selected rule's public title and literal
+description, and progress identifies the observed metric and scope.
+
 Editable draft presets use the same native pattern and condition tree
 (e.g. order-value/quantity, cumulative spend, first purchase/top-up,
 repeat or escalating same-subscription renewals, early streaks and
@@ -1189,7 +1224,9 @@ service is never restricted by the optional benefit.
 
 Reports distinguish reserved before success, earned but pending credit,
 actually credited, verified partial resolution, released and unknown
-evidence. No automatic clawback or retroactive payout.
+evidence. Reward report date filters use original reservation time in the
+displayed Tehran time basis; current whole-rule allowance is separate
+from filtered historical amounts. No automatic clawback or retroactive payout.
 
 ## Upgrade and validation
 
