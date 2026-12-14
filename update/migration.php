@@ -12,8 +12,8 @@ $awardCheck="((award_key IS NULL AND award_state IS NULL) OR (award_key IS NOT N
 $rewardSource="((service_operation_id IS NOT NULL AND wallet_pay_id IS NULL AND gift_message_id IS NULL AND wallet_owner_row_id IS NULL AND wallet_facts IS NULL AND ((service_reward_toman IS NULL AND wallet_entry_id IS NULL) OR (service_reward_toman IS NOT NULL AND service_reward_toman>0 AND service_reward_toman<=4294967295 AND ((state='consumed' AND wallet_entry_id IS NOT NULL) OR (state IN ('held','released') AND wallet_entry_id IS NULL))))) OR (service_operation_id IS NULL AND service_reward_toman IS NULL AND ((wallet_pay_id IS NULL) <> (gift_message_id IS NULL)) AND wallet_owner_row_id IS NOT NULL AND wallet_owner_row_id>0 AND wallet_facts IS NOT NULL AND json_valid(wallet_facts) AND ((state='consumed' AND wallet_entry_id IS NOT NULL) OR (state IN ('held','released') AND wallet_entry_id IS NULL))))";
 $rewardModes="(rule_mode IN ('coupon','campaign','gift','topup','reward'))";
 $inspect=static function(mysqli $db) use($check,$successCheck,$awardCheck,$rewardSource,$rewardModes): string {
-    $table=$db->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('broadcast_automations','orders_list','service_operations','pays','payment_attempts','discount_redemptions') AND ENGINE='InnoDB'")->fetch_row();
-    if ((int)$table[0]!==6) return 'incompatible';
+    $table=$db->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('broadcast_automations','orders_list','service_operations','pays','payment_attempts','discount_redemptions','setting') AND ENGINE='InnoDB'")->fetch_row();
+    if ((int)$table[0]!==7) return 'incompatible';
     $columns=$db->query("SELECT COLUMN_NAME,COLUMN_TYPE,IS_NULLABLE,COLUMN_DEFAULT,COLLATION_NAME FROM information_schema.COLUMNS
         WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='broadcast_automations' AND COLUMN_NAME IN
         ('campaign_id','campaign_stage_key','campaign_stage_position') ORDER BY COLUMN_NAME")->fetch_all(MYSQLI_ASSOC);
@@ -46,6 +46,8 @@ $inspect=static function(mysqli $db) use($check,$successCheck,$awardCheck,$rewar
     $recoveryIndex=$db->query("SELECT NON_UNIQUE,COLUMN_NAME,SEQ_IN_INDEX,SUB_PART FROM information_schema.STATISTICS
         WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='discount_redemptions' AND INDEX_NAME='idx_discount_recovery'
         ORDER BY SEQ_IN_INDEX")->fetch_all(MYSQLI_ASSOC);
+    $originIndex=$db->query("SELECT NON_UNIQUE,COLUMN_NAME,SEQ_IN_INDEX,SUB_PART FROM information_schema.STATISTICS
+        WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='setting' AND INDEX_NAME='idx_setting_type'")->fetch_all(MYSQLI_ASSOC);
     $rewardClauses=[];
     foreach ($db->query("SELECT CONSTRAINT_NAME,CHECK_CLAUSE FROM information_schema.CHECK_CONSTRAINTS
         WHERE CONSTRAINT_SCHEMA=DATABASE() AND CONSTRAINT_NAME IN ('ck_discount_mode','ck_discount_redemption_source','ck_promotion_drafts_identity')") as $r)
@@ -53,8 +55,11 @@ $inspect=static function(mysqli $db) use($check,$successCheck,$awardCheck,$rewar
     $rewardChanged=str_contains($rewardClauses['ck_discount_mode']??'','reward') ||
         str_contains($rewardClauses['ck_discount_redemption_source']??'','service_reward_toman') || str_contains($rewardClauses['ck_promotion_drafts_identity']??'','reward');
     if (!$columns && !$constraints && !$consent && !$success && $successClause===null && !$paymentClocks &&
-        !$awards && !$awardIndex && $awardClause===null && !$rewardColumn && !$rewardChanged && !$recoveryColumn && !$recoveryIndex) return 'before';
-    if (!$recoveryColumn||count($recoveryIndex)!==3) return 'partial';
+        !$awards && !$awardIndex && $awardClause===null && !$rewardColumn && !$rewardChanged && !$recoveryColumn && !$recoveryIndex && !$originIndex) return 'before';
+    if (!$recoveryColumn||count($recoveryIndex)!==3||count($originIndex)!==1) return 'partial';
+    $origin=$originIndex[0];
+    if ((int)$origin['NON_UNIQUE']!==1||$origin['COLUMN_NAME']!=='type'||(int)$origin['SEQ_IN_INDEX']!==1||$origin['SUB_PART']!==null)
+        return 'incompatible';
     if ($recoveryColumn['COLUMN_TYPE']!=='datetime(6)'||$recoveryColumn['IS_NULLABLE']!=='NO'||
         strtolower((string)$recoveryColumn['COLUMN_DEFAULT'])!=='current_timestamp(6)'||$recoveryColumn['COLLATION_NAME']!==null) return 'incompatible';
     foreach (['state','recovery_order_at','id'] as $i=>$field) {
@@ -177,6 +182,9 @@ return [
             ADD CONSTRAINT ck_discount_award CHECK ".$awardCheck);
         $db->query("ALTER TABLE discounts DROP CONSTRAINT ck_discount_mode, ADD CONSTRAINT ck_discount_mode CHECK ".$rewardModes);
         $db->query("ALTER TABLE promotion_admin_drafts DROP CONSTRAINT ck_promotion_drafts_identity, ADD CONSTRAINT ck_promotion_drafts_identity CHECK (actor>0 AND actor_row_id>0 AND mode IN ('campaign','coupon','segment','gift','topup','reward','broadcast') AND (subject_id IS NULL OR subject_id>0))");
+        // Keep existing settings, including duplicates, exactly as they are.
+        // Scope current import-origin reads to their own type range.
+        $db->query("ALTER TABLE setting ADD INDEX idx_setting_type (type)");
         $db->query("ALTER TABLE broadcast_automations
             ADD COLUMN campaign_id int(11) DEFAULT NULL,
             ADD COLUMN campaign_stage_key char(32) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,

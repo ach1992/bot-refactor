@@ -170,8 +170,19 @@ if (!function_exists('achbotImportedOrderOrigin')) {
     function achbotImportedOrderOrigin(mysqli $db,int $orderId,bool $lock=false): ?array {
         $key=achbotServiceOriginKey($orderId);
         require_once __DIR__.'/../Panel/ProviderStorage.php';
-        $q=achbotProviderStatement($db,'SELECT id,type,value FROM setting WHERE type=? LIMIT 2'.($lock?' FOR UPDATE':''),'s',[$key]);
-        $rows=$q->get_result()->fetch_all(MYSQLI_ASSOC);$q->close();
+        // Immutable origin evidence only needs a current shared read.
+        // Use the exact type range, including absent-key detection: a
+        // full-table locking scan would lock unrelated shared settings
+        // and invert independent checkout owner/plan lock ordering.
+        $q=achbotProviderStatement($db,'SELECT id,type,value FROM setting'.($lock?' FORCE INDEX (idx_setting_type)':'').
+            ' WHERE type=? LIMIT 2'.($lock?' LOCK IN SHARE MODE':''),'s',[$key]);
+        try {
+            $result=$q->get_result();
+            if (!$result) throw achbotProviderStorageFailure($db,$q);
+            $rows=$result->fetch_all(MYSQLI_ASSOC);
+        } catch (Throwable $e) {
+            throw $e instanceof AchbotProviderStorageException?$e:achbotProviderStorageFailure($db,$q,$e);
+        } finally {$q->close();}
         if (!$rows) return null;
         if (count($rows)!==1 || $rows[0]['type']!==$key || !is_string($rows[0]['value']) || strlen($rows[0]['value'])>4096)
             throw new RuntimeException('service_origin_record_invalid');

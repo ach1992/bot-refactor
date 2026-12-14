@@ -184,7 +184,9 @@ SERVICE_REQUIRED_CASES = {
         'service_reward_recovery_fairness_after_persistent_failure',
         'service_reward_concurrent_customer_milestone_original_admissions',
         'service_reward_concurrent_global_and_customer_allowances',
+        'service_reward_import_origin_independent_lock_scope',
         'service_reward_physical_alias_allowance_and_ordinary_checkout',
+        'service_reward_zero_commercial_fixed_percent_stack_and_replay',
         'service_reward_automatic_renewal_verified_net_debit',
         'retained_history_tiers_customer_and_subject',
         'same_subscription_history_actual_quote_admission_continuity',
@@ -337,7 +339,7 @@ DELETE_REQUIRED_CASES = {
 REQUIRED_CURRENT_CASES = {
     "wallet_first_ledger": ("persisted_signed_openings_immutable_and_current_credit",),
     "wallet_first_fresh_schema": ("direct_addon_business_edits_generated_scope_and_conflict_isolation",
-        "missing_discount_adjustment_input_unique_denied","missing_discount_recovery_index_denied"),
+        "missing_discount_adjustment_input_unique_denied","missing_discount_recovery_index_denied","missing_origin_index_denied"),
     "current_storage_integrity": ("current_groups_and_original_sealed_identity",),
     "current_database_isolation": (
         "bot_states_cross_db_same_db","payment_keys_cross_db_same_db","panel_groups_cross_db_same_db",

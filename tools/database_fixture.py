@@ -242,7 +242,7 @@ def apply_current_adjacent_migration(work:Path,env:dict,dbname:str):
     # Compare original service bytes across the additive completion-clock
     # migration. A checksum across different DDL is not a data proof.
     originals={}
-    for table in ('service_operations','pays','payment_attempts','discount_redemptions'):
+    for table in ('service_operations','pays','payment_attempts','discount_redemptions','setting'):
         columns=surviving_table_columns(work,env,dbname,table,set())
         originals[table]=(columns,table_value_projection(work,env,dbname,table,columns))
     transition=json.loads((ROOT/'update/transition.json').read_text())

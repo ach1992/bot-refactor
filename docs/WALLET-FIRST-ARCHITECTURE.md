@@ -208,6 +208,10 @@ the first possible Native dispatch; then the intent is immutable. Do not use an 
 or fixed 4096 limit: a durable unique operation record prevents replay. Preserve historical consumption evidence offline; do not replay old claims. Account-level ownership
 must cover paid, free, gift, change, deletion and other conflicting local
 mutations and all aliases of the physical subscription, not just order_id.
+Immutable imported-order origin is read under a current shared lock on its
+exact setting-type index range, not an exclusive scan of unrelated settings.
+The nonunique index preserves all historical rows; duplicate or malformed
+origin and failed reads remain explicit failures, not evidence of legacy origin.
 Independent databases managing the same Native user are outside one local
 transaction boundary. Reuse existing configured ownership and shared physical
 identity within AChBot; diagnose actual conflicting ownership rather than add

@@ -400,6 +400,20 @@ try {
         require $argv[1].'/src/Finance/Routes/PaymentActions.php';
         $r=['alerts'=>$GLOBALS['fixtureAlerts'],'projection'=>$GLOBALS['fixtureWalletProjection']];
     }
+    elseif ($x['op']==='origin_lock_scope') {
+        $blocker=new mysqli('localhost','root','',$argv[3],0,$argv[2]);
+        $blocker->set_charset('utf8mb4');
+        $blocker->begin_transaction();
+        try {
+            $other=achbotProviderRow($db,"SELECT id FROM setting WHERE type='PAYMENT_KEYS' LIMIT 1");
+            if (!$other) throw new RuntimeException('fixture_missing_unrelated_setting');
+            achbotProviderRow($blocker,'SELECT id FROM setting WHERE id=? FOR UPDATE','i',[(int)$other['id']]);
+            $db->query('SET SESSION innodb_lock_wait_timeout=2');
+            $db->begin_transaction();
+            try {$r=achbotImportedOrderOrigin($db,(int)$x['order'],true);}
+            finally {$db->rollback();}
+        } finally {$blocker->rollback();$blocker->close();}
+    }
     elseif ($x['op']==='commercial_plan') {
         require_once $argv[1].'/src/Subscription/AccountDetails.php';
         $o=achbotProviderRow($db,'SELECT * FROM orders_list WHERE id=?','i',[(int)$x['order']]);
@@ -919,7 +933,9 @@ try {
     echo json_encode(['ok'=>true,'result'=>$r],JSON_THROW_ON_ERROR);
 } catch(Throwable $e) {
     $db->rollback();
-    echo json_encode(['ok'=>false,'reason'=>$e->getMessage()]+array_intersect_key(achbotDiagnosticLocalFailure($e),['sql_errno'=>true]),JSON_THROW_ON_ERROR);
+    $failure=['ok'=>false,'reason'=>$e->getMessage()]+array_intersect_key(achbotDiagnosticLocalFailure($e),['sql_errno'=>true]);
+    if ($x['concurrent_reward_admission']??false) $failure['location']=basename($e->getFile()).':'.$e->getLine();
+    echo json_encode($failure,JSON_THROW_ON_ERROR);
 }
 '''
 
@@ -2193,6 +2209,19 @@ def main():
                     # Aliases are distinct order references for one verified
                     # physical subscription. A new reference cannot reset its quota.
                     alias=php(mode,'alias',order=order,owner=uid)
+                    # Lock an unrelated existing setting: neither absence nor
+                    # presence of immutable origin may require its row lock.
+                    assert php(mode,'origin_lock_scope',order=order) is None
+                    origin=php(mode,'origin_lock_scope',order=alias)
+                    assert origin['order_id']==alias and origin['owner_userid']==uid,origin
+                    origin_type=f'ACHBOT_SERVICE_ORIGIN:{alias}'
+                    sql(f"INSERT INTO setting(type,value) SELECT type,value FROM setting WHERE type='{origin_type}'")
+                    duplicate=int(sql(f"SELECT MAX(id) FROM setting WHERE type='{origin_type}'"))
+                    try:
+                        php(mode,'origin_lock_scope',order=alias,expect_error='service_origin_record_invalid')
+                    finally:
+                        sql(f"DELETE FROM setting WHERE id={duplicate}")
+                    assert php(mode,'origin_lock_scope',order=alias)==origin
                     sql(f"UPDATE orders_list SET fileid=7 WHERE id={alias}")
                     arid,_=rule('reward','physical-alias-quota',dict(renew_cfg,subject_limit=1),19)
                     p,h=renew('alias-original',order)
@@ -2213,6 +2242,31 @@ def main():
                     assert not claim(rr['operation'],arid)
                     complete_renew(rr['operation'])
                     assert sql(f"SELECT COUNT(*) FROM discount_redemptions WHERE discount_id={arid}")=='1'
+                    sql(f"UPDATE discounts SET is_active=0 WHERE id={arid}")
+                    # Zero-price commercial service is not a synthetic
+                    # debit. A percentage of zero yields no reward; fixed
+                    # credit is possible only when authored stacking allows it.
+                    zid,_=rule('campaign','free-service',cfg,100)
+                    pr,_=rule('reward','free-percentage',cfg,50,typ='percent')
+                    p,h=draft('free-percentage')
+                    assert sql(f"SELECT price FROM pays WHERE id={p}")=='0' and 'service_reward' not in view(p)
+                    sql(f"UPDATE discounts SET is_active=0 WHERE id={pr}")
+                    nr,_=rule('reward','free-nonstacking',dict(cfg,stack=False),23)
+                    p,h=draft('free-nonstacking')
+                    assert 'service_reward' not in view(p)
+                    sql(f"UPDATE discounts SET is_active=0 WHERE id={nr}")
+                    zr,_=rule('reward','free-fixed',cfg,23)
+                    p,h=draft('free-fixed')
+                    c=view(p)['service_reward'];assert c['base']==0 and c['reward']==23,c
+                    before=balance();rr=php(mode,'checkout_wallet',hash=h,actor=uid)
+                    assert rr['status']=='funded',rr
+                    op=rr['operation']
+                    assert balance()==before and claim(op,zr)=='held:none:23:0'
+                    assert sql(f"SELECT debit_entry_id IS NULL FROM service_operations WHERE id={op}")=='1'
+                    for stage in ('applied','completed'):step(mode,op,stage)
+                    assert claim(op,zr)=='consumed:none:23:1' and balance()==before+23
+                    assert php(mode,'service_reward_settle',id=op,actor=uid)['status']=='credited'
+                    assert balance()==before+23 and sql(f"SELECT COUNT(*) FROM discount_redemptions WHERE discount_id={zr}")=='1'
                 finally:
                     if ids:sql("UPDATE discounts SET is_active=0 WHERE id IN ("+','.join(map(str,ids))+")")
                     sql(f"UPDATE server_plans SET price={old_price} WHERE id=7")
@@ -2223,7 +2277,9 @@ def main():
                 cases.append(mode+'_service_reward_recovery_fairness_after_persistent_failure')
                 cases.append(mode+'_service_reward_concurrent_customer_milestone_original_admissions')
                 cases.append(mode+'_service_reward_concurrent_global_and_customer_allowances')
+                cases.append(mode+'_service_reward_import_origin_independent_lock_scope')
                 cases.append(mode+'_service_reward_physical_alias_allowance_and_ordinary_checkout')
+                cases.append(mode+'_service_reward_zero_commercial_fixed_percent_stack_and_replay')
 
             def subject_history_cases(mode):
                 def subscription(suffix):
