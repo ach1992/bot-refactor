@@ -116,7 +116,13 @@ if ($op==='read' || $op==='batch') {
     $out=achbotAudienceConsistent($db,false,static function()use($db,$admin,$x,$scenario):array {
         $i=0;
         achbotCommercialQuoteVisit($db,$admin,$x['requests'],static function(array $row)use($db,$admin,$x,$scenario,&$i):void {
+            // Exercise observations on opposite sides of a second boundary.
+            // A prospective start-on-activation is evaluated at the supplied
+            // common instant, not at the individual PHP call's wall clock.
+            if (!empty($x['cross_second'])&&$i===0) sleep(1);
             $single=achbotCommercialQuoteRead($db,$admin,$x['requests'][$i++],$scenario,[]);
+            if (!empty($x['cross_second'])&&$i===1&&$single['observed_at']<=$row['observed_at'])
+                throw new RuntimeException('quote_clock_boundary_not_exercised');
             foreach (['observed_at','evaluated_at','scenario_revision'] as $key) {unset($single[$key],$row[$key]);}
             if ($single!==$row) throw new RuntimeException('quote_page_single_mismatch');
         },$scenario,[]);
@@ -287,7 +293,10 @@ def verify_quotes():
         assert d['prospective']['offer_outcome']['status']=='displaced' and d['prospective']['reward']['rule_id']==31,d
         edited=read(request(),scenario={'mode':'reward','rule_id':31,'terms':{'amount':25,'cap':0}},reader=True)
         assert edited['prospective']['reward']['maximum_reward_toman']==21 and edited['prospective']['reward']['prospective'],edited
-        assert call('parity',requests=[request(),request(coupon_code='QUOTE_CODE')],scenario=proposal_reward,reader=True)=={'count':2}
+        assert v['prospective']['reward']['terms']['start']==v['evaluated_at'],v
+        fixed=int(time.time())+60
+        assert call('parity',requests=[request(),request(coupon_code='QUOTE_CODE')],
+                    scenario=dict(proposal_reward,evaluation_at=fixed),reader=True,cross_second=True)=={'count':2}
         assert checksum()==before
         cases.append('commercial_quote_cashback_net_debit_cap_checkout_and_scenario_parity')
         # No selected method: optional reward is conditional, but the price
